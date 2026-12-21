@@ -5,7 +5,7 @@ import pandas as pd
 
 
 class HistoricalDataLoader:
-    def __init__(self, data_path="data/historical_server_resources.csv"):
+    def __init__(self, data_path="Data/historical_server_resources.csv"):
         self.data_path = Path(data_path)
         self.data = None
         self.timestamps = None

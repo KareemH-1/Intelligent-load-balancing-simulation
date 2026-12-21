@@ -1,12 +1,54 @@
 
 class RuntimeServer:
-    def __init__(self, vm_id, historical_state):
-        if historical_state is None:
-            raise ValueError(f"VM {vm_id} has no historical state.")
+    def __init__(
+        self,
+        vm_id,
+        historical_state=None,
+        standby=False,
+        cpu_cores=None,
+        cpu_capacity_mhz=None,
+        memory_capacity_kb=None
+    ):
+        if not standby and historical_state is None:
+            raise ValueError(
+                f"VM {vm_id} has no historical state."
+            )
 
         self.vm_id = vm_id
-        self.historical_state = historical_state.copy()
-        self.is_available = True
+        self.is_standby = standby
+        self.is_active = not standby
+
+        if standby:
+            if (
+                cpu_cores is None
+                or cpu_capacity_mhz is None
+                or memory_capacity_kb is None
+            ):
+                raise ValueError(
+                    "Standby servers require CPU and memory capacities."
+                )
+
+            self.historical_state = {
+                "timestamp": 0,
+                "vm_id": vm_id,
+                "observation_age_seconds": 0,
+                "cpu_cores": cpu_cores,
+                "cpu_capacity_mhz": cpu_capacity_mhz,
+                "cpu_usage_mhz": 0.0,
+                "cpu_usage_pct": 0.0,
+                "memory_capacity_kb": memory_capacity_kb,
+                "memory_usage_kb": 0.0,
+                "memory_usage_pct": 0.0,
+                "disk_read_kb_s": 0.0,
+                "disk_write_kb_s": 0.0,
+                "network_rx_kb_s": 0.0,
+                "network_tx_kb_s": 0.0
+            }
+
+        else:
+            self.historical_state = historical_state.copy()
+
+        self.is_available = not standby
 
         self.active_requests = []
         self.request_queue = []
@@ -15,9 +57,36 @@ class RuntimeServer:
         self.rejected_requests = 0
 
         self.simulated_memory_usage_kb = 0.0
-        self.processing_capacity = historical_state["cpu_cores"]
+        self.processing_capacity = self.historical_state["cpu_cores"]
+
+    def activate(self):
+        if not self.is_standby:
+            return False
+
+        if self.is_active:
+            return False
+
+        self.is_active = True
+        self.is_available = True
+
+        return True
+
+    def deactivate(self):
+        if not self.is_standby:
+            return False
+
+        if self.active_requests or self.request_queue:
+            return False
+
+        self.is_active = False
+        self.is_available = False
+
+        return True
 
     def update_historical_state(self, historical_state):
+        if self.is_standby:
+            return
+
         if historical_state is None:
             self.is_available = False
             return
@@ -77,7 +146,7 @@ class RuntimeServer:
         )
 
     def can_accept(self, request):
-        if not self.is_available:
+        if not self.is_available or not self.is_active:
             return False
 
         if request.cpu_demand_pct <= 0:
@@ -203,6 +272,8 @@ class RuntimeServer:
     def get_resource_state(self):
         return {
             "vm_id": self.vm_id,
+            "is_standby": self.is_standby,
+            "is_active": self.is_active,
             "historical_cpu_pct": self.get_historical_cpu_usage(),
             "effective_cpu_pct": self.get_effective_cpu_usage(),
             "available_cpu_pct": self.get_available_cpu_pct(),

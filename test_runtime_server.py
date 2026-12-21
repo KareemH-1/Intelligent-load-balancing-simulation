@@ -65,3 +65,31 @@ assert len(completed) == 2
 assert server.get_effective_memory_usage_pct() == 40.0
 
 print("\nAll CPU sharing tests passed.")
+
+
+print("\nTesting standby server:")
+
+standby = RuntimeServer(
+    vm_id=2000,
+    standby=True,
+    cpu_cores=4,
+    cpu_capacity_mhz=10000.0,
+    memory_capacity_kb=1_000_000.0
+)
+
+assert standby.is_standby
+assert not standby.is_active
+assert not standby.is_available
+
+assert standby.activate()
+assert standby.is_active
+assert standby.is_available
+
+assert standby.get_historical_cpu_usage() == 0.0
+assert standby.get_historical_memory_usage() == 0.0
+
+assert standby.deactivate()
+assert not standby.is_active
+assert not standby.is_available
+
+print("All standby server tests passed.")

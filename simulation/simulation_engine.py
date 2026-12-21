@@ -1,4 +1,6 @@
 
+from statistics import median
+
 from simulation.runtime_server import RuntimeServer
 
 
@@ -8,10 +10,13 @@ class SimulationEngine:
         historical_loader,
         algorithm,
         requests,
-        start_timestamp=None
+        start_timestamp=None,
+        resource_manager=None,
+        standby_server_count=3
     ):
         self.historical_loader = historical_loader
         self.algorithm = algorithm
+        self.resource_manager = resource_manager
 
         self.requests = sorted(
             requests,
@@ -42,11 +47,68 @@ class SimulationEngine:
 
         self.next_request_index = 0
 
+        self.standby_server_ids = []
+        self.scaling_history = []
+
         initial_states = self.historical_loader.get_server_states(
             self.start_timestamp
         )
 
         self.update_servers(initial_states)
+
+        if self.resource_manager is not None:
+            self.create_standby_servers(standby_server_count)
+
+    def create_standby_servers(self, count):
+        if count <= 0:
+            raise ValueError(
+                "Standby server count must be positive."
+            )
+
+        available_states = [
+            state
+            for state in self.historical_loader.get_server_states(
+                self.start_timestamp
+            ).values()
+            if state is not None
+        ]
+
+        if not available_states:
+            raise ValueError(
+                "Cannot create standby servers without "
+                "available historical server capacities."
+            )
+
+        cpu_cores = median(
+            state["cpu_cores"]
+            for state in available_states
+        )
+
+        cpu_capacity_mhz = median(
+            state["cpu_capacity_mhz"]
+            for state in available_states
+        )
+
+        memory_capacity_kb = median(
+            state["memory_capacity_kb"]
+            for state in available_states
+        )
+
+        next_vm_id = max(self.vm_ids) + 1
+
+        for index in range(count):
+            vm_id = next_vm_id + index
+
+            server = RuntimeServer(
+                vm_id=vm_id,
+                standby=True,
+                cpu_cores=cpu_cores,
+                cpu_capacity_mhz=cpu_capacity_mhz,
+                memory_capacity_kb=memory_capacity_kb
+            )
+
+            self.servers[vm_id] = server
+            self.standby_server_ids.append(vm_id)
 
     def update_servers(self, historical_states):
         for vm_id in self.vm_ids:
@@ -114,6 +176,67 @@ class SimulationEngine:
 
             self.completed_requests.extend(completed)
 
+    
+    def process_scaling(self, timestamp):
+        if self.resource_manager is None:
+            return
+
+        sequence_length = self.resource_manager.predictor.sequence_length
+
+        if self.timestamp_index + 1 < sequence_length:
+            self.scaling_history.append({
+                "timestamp": timestamp,
+                "action": "none",
+                "server_id": None,
+                "predicted_cpu_pct": None,
+                "predicted_memory_pct": None,
+                "reason": "Insufficient historical data for GRU prediction"
+            })
+            return
+
+        decision = self.resource_manager.evaluate(
+            timestamp,
+            self.servers
+        )
+
+        action = decision["action"]
+        changed_server_id = None
+
+        if action == "scale_out":
+            for vm_id in self.standby_server_ids:
+                server = self.servers[vm_id]
+
+                if not server.is_active:
+                    if server.activate():
+                        changed_server_id = vm_id
+                        break
+
+        elif action == "scale_in":
+            active_standby_servers = [
+                server
+                for server in self.servers.values()
+                if server.is_standby and server.is_active
+            ]
+        
+            if active_standby_servers:
+                server = active_standby_servers[-1]
+        
+                if server.deactivate():
+                    changed_server_id = server.vm_id
+
+        if changed_server_id is not None:
+            self.resource_manager.record_scaling(timestamp)
+
+        self.scaling_history.append({
+            "timestamp": timestamp,
+            "action": action,
+            "server_id": changed_server_id,
+            "predicted_cpu_pct": decision["predicted_cpu_pct"],
+            "predicted_memory_pct": decision["predicted_memory_pct"],
+            "reason": decision["reason"]
+        })
+
+
     def process_historical_update(self):
         next_index = self.timestamp_index + 1
 
@@ -136,6 +259,8 @@ class SimulationEngine:
         )
 
         self.update_servers(historical_states)
+
+        self.process_scaling(timestamp)
 
     def process_queued_requests(self):
         for server in self.servers.values():
@@ -244,4 +369,5 @@ class SimulationEngine:
                 vm_id: server.get_resource_state()
                 for vm_id, server in self.servers.items()
             },
+            "scaling_history": self.scaling_history.copy()
         }
