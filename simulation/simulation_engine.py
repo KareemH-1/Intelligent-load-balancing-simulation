@@ -12,11 +12,26 @@ class SimulationEngine:
         requests,
         start_timestamp=None,
         resource_manager=None,
-        standby_server_count=3
+        standby_server_count=3,
+        predictor=None,
+        include_standby_servers=True,
+        progress_callback=None
     ):
         self.historical_loader = historical_loader
         self.algorithm = algorithm
         self.resource_manager = resource_manager
+        
+        self.progress_callback = progress_callback
+        self.last_reported_progress = -1
+        
+        if predictor is not None:
+            self.predictor = predictor
+        elif resource_manager is not None:
+            self.predictor = resource_manager.predictor
+        else:
+            self.predictor = None
+
+        self.include_standby_servers = include_standby_servers
 
         self.requests = sorted(
             requests,
@@ -69,7 +84,7 @@ class SimulationEngine:
 
         self.update_servers(initial_states)
 
-        if self.resource_manager is not None:
+        if self.resource_manager is not None or self.include_standby_servers:
             self.create_standby_servers(standby_server_count)
 
     def create_standby_servers(self, count):
@@ -419,14 +434,9 @@ class SimulationEngine:
                     f"Request {request.request_id} has an arrival "
                     "outside the simulation duration."
                 )
-        predictor = None
-
-        if self.resource_manager is not None:
-            predictor = self.resource_manager.predictor
-
         self.algorithm.on_simulation_start(
             servers=self.servers,
-            predictor=predictor,
+            predictor=self.predictor,
             start_timestamp=self.start_timestamp
         )
         
@@ -455,8 +465,20 @@ class SimulationEngine:
 
             self.current_time = next_event
 
-            self.process_completions()
+            if self.progress_callback is not None:
+                progress = min(
+                    self.current_time / duration,
+                    1.0
+                )
 
+                progress_percent = int(progress * 100)
+
+                if progress_percent != self.last_reported_progress:
+                    self.last_reported_progress = progress_percent
+                    self.progress_callback(progress)
+                    
+            self.process_completions()
+            
             if self.current_time >= duration:
                 break
 
@@ -499,6 +521,10 @@ class SimulationEngine:
                 if totals["duration"] > 0 else 0.0
             )
         }
+        
+        if self.progress_callback is not None:
+            self.progress_callback(1.0)
+            
         return {
             "algorithm": self.algorithm.name,
             "duration": duration,
