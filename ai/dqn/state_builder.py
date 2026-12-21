@@ -144,14 +144,22 @@ class DQNStateBuilder:
 
         return features
 
+   
     def build_action_mask(self, servers, request):
         action_mask = []
-
+    
         for vm_id in self.server_ids:
             server = servers[vm_id]
-            action_mask.append(server.can_accept(request))
-
+    
+            is_eligible = (
+                server.is_available
+                and server.is_active
+            )
+    
+            action_mask.append(is_eligible)
+    
         return np.array(action_mask, dtype=np.bool_)
+    
 
     def build_state(self, servers, request, timestamp):
         if sorted(servers.keys()) != self.server_ids:

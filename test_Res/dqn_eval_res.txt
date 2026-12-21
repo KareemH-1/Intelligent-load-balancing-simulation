@@ -1,0 +1,21 @@
+
+DQN EVALUATION RESULTS
+----------------------
+Total requests: 3635
+Completed: 3434
+Rejected: 0
+Pending: 201
+Throughput: 0.47694444444444445
+Completion rate: 94.47 %
+Average response time: 12.12910795691098
+P95 response time: 36.457132433370134
+Average waiting time: 0.0
+
+MODEL STATUS
+------------
+Checkpoint loaded: True
+Training enabled: False
+Epsilon: 0.0
+Learning steps: 0
+Loss history entries: 0
+Replay buffer size: 3434

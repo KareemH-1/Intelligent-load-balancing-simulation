@@ -54,18 +54,32 @@ class RequestGenerator:
         return request
 
     def generate_steady(self, duration, arrival_rate):
-        requests = []
-        current_time = 0.0
+        return self.generate_piecewise(
+            duration,
+            [(0, duration, arrival_rate)]
+        )
 
-        while True:
-            current_time += self.random.expovariate(arrival_rate)
+    def generate_spike(
+        self,
+        duration,
+        normal_rate,
+        spike_rate,
+        spike_start,
+        spike_duration
+    ):
+        spike_end = spike_start + spike_duration
 
-            if current_time >= duration:
-                break
+        if spike_start < 0 or spike_end > duration:
+            raise ValueError("Spike interval must fit inside duration.")
 
-            requests.append(self.generate_request(current_time))
-
-        return requests
+        return self.generate_piecewise(
+            duration,
+            [
+                (0, spike_start, normal_rate),
+                (spike_start, spike_end, spike_rate),
+                (spike_end, duration, normal_rate)
+            ]
+        )
 
     def generate_burst(
         self,
@@ -75,43 +89,49 @@ class RequestGenerator:
         burst_start,
         burst_duration
     ):
-        requests = []
-        current_time = 0.0
         burst_end = burst_start + burst_duration
 
-        while True:
-            if current_time < burst_start:
-                rate = normal_rate
-            elif current_time < burst_end:
-                rate = burst_rate
-            else:
-                rate = normal_rate
+        if burst_start < 0 or burst_end > duration:
+            raise ValueError("Burst interval must fit inside duration.")
 
-            current_time += self.random.expovariate(rate)
+        return self.generate_piecewise(
+            duration,
+            [
+                (0, burst_start, normal_rate),
+                (burst_start, burst_end, burst_rate),
+                (burst_end, duration, normal_rate)
+            ]
+        )
 
-            if current_time >= duration:
-                break
-
-            requests.append(self.generate_request(current_time))
-
-        return requests
-
-    def generate_variable(self, duration, segments):
+    def generate_piecewise(self, duration, segments):
         requests = []
 
         for start, end, arrival_rate in segments:
+            if arrival_rate <= 0:
+                raise ValueError("Arrival rate must be positive.")
+
+            if start < 0 or end > duration or start >= end:
+                raise ValueError("Invalid workload segment.")
+
             current_time = start
 
             while True:
-                current_time += self.random.expovariate(arrival_rate)
+                current_time += self.random.expovariate(
+                    arrival_rate
+                )
 
-                if current_time >= end or current_time >= duration:
+                if current_time >= end:
                     break
 
                 requests.append(
                     self.generate_request(current_time)
                 )
 
-        requests.sort(key=lambda request: request.arrival_time)
+        requests.sort(
+            key=lambda request: request.arrival_time
+        )
 
         return requests
+
+    def generate_variable(self, duration, segments):
+        return self.generate_piecewise(duration, segments)

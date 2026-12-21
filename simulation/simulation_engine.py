@@ -49,6 +49,19 @@ class SimulationEngine:
 
         self.standby_server_ids = []
         self.scaling_history = []
+        
+        self.resource_utilization_totals = {
+            "duration": 0.0,
+            "cpu_pct_time_sum": 0.0,
+            "cpu_duration": 0.0,
+            "memory_pct_time_sum": 0.0,
+            "memory_duration": 0.0,
+            "load_std_dev_time_sum": 0.0,
+            "load_cv_time_sum": 0.0,
+            "load_duration": 0.0,
+            "active_servers_time_sum": 0.0,
+            "standby_servers_time_sum": 0.0
+        }
 
         initial_states = self.historical_loader.get_server_states(
             self.start_timestamp
@@ -161,20 +174,110 @@ class SimulationEngine:
             self.timestamps[next_index] - self.start_timestamp
         )
 
+    
+    def record_resource_utilization(self, elapsed_time):
+       if elapsed_time <= 0:
+           return
+
+       totals = self.resource_utilization_totals
+
+       active_servers = [
+           server
+           for server in self.servers.values()
+           if server.is_active and server.is_available
+       ]
+
+       cpu_values = []
+       memory_values = []
+       combined_loads = []
+
+       active_standby_count = 0
+
+       for server in active_servers:
+           cpu = server.get_effective_cpu_usage()
+           memory = server.get_effective_memory_usage_pct()
+
+           if cpu is not None:
+               cpu_values.append(cpu)
+
+           if memory is not None:
+               memory_values.append(memory)
+
+           if cpu is not None and memory is not None:
+               combined_loads.append((cpu + memory) / 2)
+
+           if server.is_standby:
+               active_standby_count += 1
+
+       totals["duration"] += elapsed_time
+
+       totals["active_servers_time_sum"] += (
+           len(active_servers) * elapsed_time
+       )
+
+       totals["standby_servers_time_sum"] += (
+           active_standby_count * elapsed_time
+       )
+
+       if cpu_values:
+           average_cpu = sum(cpu_values) / len(cpu_values)
+
+           totals["cpu_pct_time_sum"] += (
+               average_cpu * elapsed_time
+           )
+
+           totals["cpu_duration"] += elapsed_time
+
+       if memory_values:
+           average_memory = sum(memory_values) / len(memory_values)
+
+           totals["memory_pct_time_sum"] += (
+               average_memory * elapsed_time
+           )
+
+           totals["memory_duration"] += elapsed_time
+
+       if combined_loads:
+           average_load = sum(combined_loads) / len(combined_loads)
+
+           variance = sum(
+               (load - average_load) ** 2
+               for load in combined_loads
+           ) / len(combined_loads)
+
+           standard_deviation = variance ** 0.5
+
+           coefficient_of_variation = (
+               standard_deviation / average_load
+               if average_load > 0
+               else 0.0
+           )
+
+           totals["load_std_dev_time_sum"] += (
+               standard_deviation * elapsed_time
+           )
+
+           totals["load_cv_time_sum"] += (
+               coefficient_of_variation * elapsed_time
+           )
+
+           totals["load_duration"] += elapsed_time
+
     def advance_all_servers(self, elapsed_time):
         if elapsed_time <= 0:
             return
-
+        
+        self.record_resource_utilization(elapsed_time)
         for server in self.servers.values():
             server.advance_requests(elapsed_time)
 
     def process_completions(self):
         for server in self.servers.values():
-            completed = server.complete_requests(
-                self.current_time
-            )
-
+            completed = server.complete_requests(self.current_time)
             self.completed_requests.extend(completed)
+
+            for request in completed:
+                self.algorithm.on_request_completed(request)
 
     
     def process_scaling(self, timestamp):
@@ -316,7 +419,18 @@ class SimulationEngine:
                     f"Request {request.request_id} has an arrival "
                     "outside the simulation duration."
                 )
+        predictor = None
 
+        if self.resource_manager is not None:
+            predictor = self.resource_manager.predictor
+
+        self.algorithm.on_simulation_start(
+            servers=self.servers,
+            predictor=predictor,
+            start_timestamp=self.start_timestamp
+        )
+        
+        
         while self.current_time < duration:
             event_times = [duration]
 
@@ -354,6 +468,36 @@ class SimulationEngine:
 
         pending = self.get_pending_requests()
 
+        self.algorithm.on_simulation_end()
+        
+        totals = self.resource_utilization_totals
+
+        resource_utilization = {
+            "average_cpu_utilization_pct": (
+                totals["cpu_pct_time_sum"] / totals["cpu_duration"]
+                if totals["cpu_duration"] > 0 else 0.0
+            ),
+            "average_memory_utilization_pct": (
+                totals["memory_pct_time_sum"] / totals["memory_duration"]
+                if totals["memory_duration"] > 0 else 0.0
+            ),
+            "average_load_std_dev_pct": (
+                totals["load_std_dev_time_sum"] / totals["load_duration"]
+                if totals["load_duration"] > 0 else 0.0
+            ),
+            "average_load_cv": (
+                totals["load_cv_time_sum"] / totals["load_duration"]
+                if totals["load_duration"] > 0 else 0.0
+            ),
+            "average_active_servers": (
+                totals["active_servers_time_sum"] / totals["duration"]
+                if totals["duration"] > 0 else 0.0
+            ),
+            "average_active_standby_servers": (
+                totals["standby_servers_time_sum"] / totals["duration"]
+                if totals["duration"] > 0 else 0.0
+            )
+        }
         return {
             "algorithm": self.algorithm.name,
             "duration": duration,
@@ -369,5 +513,11 @@ class SimulationEngine:
                 vm_id: server.get_resource_state()
                 for vm_id, server in self.servers.items()
             },
-            "scaling_history": self.scaling_history.copy()
+            "active_server_ids": [
+                vm_id
+                for vm_id, server in self.servers.items()
+                if server.is_active and server.is_available
+            ],
+            "scaling_history": self.scaling_history.copy(),
+            "resource_utilization": resource_utilization
         }
