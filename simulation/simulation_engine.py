@@ -468,6 +468,7 @@ class SimulationEngine:
 
         pending = self.get_pending_requests()
 
+        self.algorithm.episode_end_time = self.current_time
         self.algorithm.on_simulation_end()
         
         totals = self.resource_utilization_totals

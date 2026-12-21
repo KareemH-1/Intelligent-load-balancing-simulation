@@ -1,43 +1,177 @@
 
 DQN TRAINING STARTED
+Episodes: 12
+Duration per episode: 7200
 
-========== EPISODE 1/3 ==========
-Total requests: 3635
-Completed: 3284
+========== EPISODE 1/12 (STEADY) ==========
+Workload: steady
+Total requests: 3622
+Completed: 3349
 Rejected: 0
-Pending: 351
-Throughput: 0.45611111111111113
-Stored transitions: 3284
-Learning steps: 3221
-Episode training updates: 3221
-Average loss: 0.0051048074806202244
-Epsilon: 0.1623575094973115
+Pending: 273
+Throughput: 0.4651388888888889
+Stored transitions: 3622
+Discarded transitions: 0
+Learning steps: 3559
+Episode training updates: 3559
+Average loss: 0.007954550631662
+Epsilon: 0.8343481416862879
 
-========== EPISODE 2/3 ==========
-Total requests: 3568
-Completed: 3151
+========== EPISODE 2/12 (SPIKE) ==========
+Workload: spike
+Total requests: 3899
+Completed: 3684
 Rejected: 0
-Pending: 417
-Throughput: 0.4376388888888889
-Stored transitions: 3151
-Learning steps: 6372
-Episode training updates: 3151
-Average loss: 0.0034294675614731595
-Epsilon: 0.05
+Pending: 215
+Throughput: 0.5116666666666667
+Stored transitions: 3899
+Discarded transitions: 0
+Learning steps: 7458
+Episode training updates: 3899
+Average loss: 0.031131561186043277
+Epsilon: 0.6865615490016479
 
-========== EPISODE 3/3 ==========
-Total requests: 3654
-Completed: 3066
+========== EPISODE 3/12 (BURST) ==========
+Workload: burst
+Total requests: 6132
+Completed: 5807
 Rejected: 0
-Pending: 588
-Throughput: 0.42583333333333334
-Stored transitions: 3066
-Learning steps: 9438
-Episode training updates: 3066
-Average loss: 0.00385422189758894
-Epsilon: 0.05
+Pending: 325
+Throughput: 0.8065277777777777
+Stored transitions: 6132
+Discarded transitions: 0
+Learning steps: 13590
+Episode training updates: 6132
+Average loss: 0.026604285911392342
+Epsilon: 0.5052676112400806
+
+========== EPISODE 4/12 (STEADY) ==========
+Workload: steady
+Total requests: 3579
+Completed: 3468
+Rejected: 0
+Pending: 111
+Throughput: 0.4816666666666667
+Stored transitions: 3579
+Discarded transitions: 0
+Learning steps: 17169
+Episode training updates: 3579
+Average loss: 0.029916157727536998
+Epsilon: 0.4224764638003823
+
+========== EPISODE 5/12 (SPIKE) ==========
+Workload: spike
+Total requests: 3907
+Completed: 3801
+Rejected: 0
+Pending: 106
+Throughput: 0.5279166666666667
+Stored transitions: 3907
+Discarded transitions: 0
+Learning steps: 21076
+Episode training updates: 3907
+Average loss: 0.029475407082075456
+Epsilon: 0.3475049308329165
+
+========== EPISODE 6/12 (BURST) ==========
+Workload: burst
+Total requests: 6012
+Completed: 5846
+Rejected: 0
+Pending: 166
+Throughput: 0.8119444444444445
+Stored transitions: 6012
+Discarded transitions: 0
+Learning steps: 27088
+Episode training updates: 6012
+Average loss: 0.03202572363491975
+Epsilon: 0.2572816345334216
+
+========== EPISODE 7/12 (STEADY) ==========
+Workload: steady
+Total requests: 3608
+Completed: 3560
+Rejected: 0
+Pending: 48
+Throughput: 0.49444444444444446
+Stored transitions: 3608
+Discarded transitions: 0
+Learning steps: 30696
+Episode training updates: 3608
+Average loss: 0.031069115394346432
+Epsilon: 0.21481277374445865
+
+========== EPISODE 8/12 (SPIKE) ==========
+Workload: spike
+Total requests: 3750
+Completed: 3691
+Rejected: 0
+Pending: 59
+Throughput: 0.5126388888888889
+Stored transitions: 3750
+Discarded transitions: 0
+Learning steps: 34446
+Episode training updates: 3750
+Average loss: 0.030796165285507836
+Epsilon: 0.17808520958705498
+
+========== EPISODE 9/12 (BURST) ==========
+Workload: burst
+Total requests: 5883
+Completed: 5775
+Rejected: 0
+Pending: 108
+Throughput: 0.8020833333333334
+Stored transitions: 5883
+Discarded transitions: 0
+Learning steps: 40329
+Episode training updates: 5883
+Average loss: 0.03231401171233836
+Epsilon: 0.13270183737176205
+
+========== EPISODE 10/12 (STEADY) ==========
+Workload: steady
+Total requests: 3518
+Completed: 3483
+Rejected: 0
+Pending: 35
+Throughput: 0.48375
+Stored transitions: 3518
+Discarded transitions: 0
+Learning steps: 43847
+Episode training updates: 3518
+Average loss: 0.03545181952046803
+Epsilon: 0.11129678696799493
+
+========== EPISODE 11/12 (SPIKE) ==========
+Workload: spike
+Total requests: 3736
+Completed: 3699
+Rejected: 0
+Pending: 37
+Throughput: 0.51375
+Stored transitions: 3736
+Discarded transitions: 0
+Learning steps: 47583
+Episode training updates: 3736
+Average loss: 0.035870649598337453
+Epsilon: 0.092332456353452
+
+========== EPISODE 12/12 (BURST) ==========
+Workload: burst
+Total requests: 6169
+Completed: 6074
+Rejected: 0
+Pending: 95
+Throughput: 0.8436111111111111
+Stored transitions: 6169
+Discarded transitions: 0
+Learning steps: 53752
+Episode training updates: 6169
+Average loss: 0.03708166995324758
+Epsilon: 0.06782548491284518
 
 DQN TRAINING COMPLETED
 Checkpoint saved: models/dqn_checkpoint.pth
-Total learning steps: 9438
-Final epsilon: 0.05
+Total learning steps: 53752
+Final epsilon: 0.06782548491284518

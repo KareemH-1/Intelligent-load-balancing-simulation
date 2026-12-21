@@ -91,5 +91,55 @@ class DQNRewardCalculator:
 
         return float(reward)
 
+    def calculate_incomplete_reward(
+        self,
+        request,
+        server_state_at_assignment,
+        episode_end_time
+    ):
+        if request.is_completed:
+            raise ValueError("Request has already completed.")
+
+        if request.execution_time <= 0:
+            raise ValueError("Request execution time must be positive.")
+
+        if episode_end_time < request.arrival_time:
+            raise ValueError("Episode end precedes request arrival.")
+
+        elapsed_time = max(
+            0.0,
+            episode_end_time - request.arrival_time
+        )
+
+        if request.start_time is None:
+            completed_work = 0.0
+        else:
+            if request.remaining_work is None:
+                raise ValueError(
+                    "Started request has no remaining work value."
+                )
+
+            remaining_work = float(
+                np.clip(
+                    request.remaining_work,
+                    0.0,
+                    request.execution_time
+                )
+            )
+
+            completed_work = request.execution_time - remaining_work
+
+        delay = max(
+            0.0,
+            elapsed_time - completed_work
+        )
+
+        delay_penalty = min(
+            delay / request.execution_time,
+            1.0
+        )
+
+        return float(-delay_penalty)
+
     def calculate_rejection_reward(self):
         return float(self.rejection_penalty)

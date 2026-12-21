@@ -14,11 +14,6 @@ class DQNTransitionManager:
         self.discarded_transitions = 0
 
     def observe_decision_state(self, state, action_mask):
-        """
-        Connect the previous DQN action to the current decision state.
-        Call this for every arriving request, even if no action is possible.
-        """
-
         previous_id = self.last_decision_request_id
 
         if previous_id is not None:
@@ -39,7 +34,15 @@ class DQNTransitionManager:
 
         self.last_decision_request_id = None
 
-    def record_action(self, request_id, state, action, server_state):
+    def record_action(
+        self,
+        request,
+        state,
+        action,
+        server_state
+    ):
+        request_id = request.request_id
+
         if request_id in self.pending_transitions:
             raise ValueError(
                 f"Request {request_id} already has a pending transition."
@@ -54,6 +57,7 @@ class DQNTransitionManager:
             raise ValueError("Invalid DQN action.")
 
         self.pending_transitions[request_id] = {
+            "request": request,
             "state": state.copy(),
             "action": int(action),
             "server_state": server_state.copy(),
@@ -113,21 +117,25 @@ class DQNTransitionManager:
 
         return True
 
-    def finish_episode(self):
-        """
-        Finalize completed requests with no following decision as terminal.
-        Discard requests that did not complete during the episode.
-        """
-
+    def finish_episode(self, episode_end_time):
         for request_id in list(self.pending_transitions.keys()):
             transition = self.pending_transitions[request_id]
 
             if transition["reward"] is None:
-                del self.pending_transitions[request_id]
-                self.discarded_transitions += 1
-                continue
+                transition["reward"] = (
+                    self.reward_calculator.calculate_incomplete_reward(
+                        request=transition["request"],
+                        server_state_at_assignment=transition["server_state"],
+                        episode_end_time=episode_end_time
+                    )
+                )
 
-            if transition["next_state"] is None:
+            has_next_state = (
+                transition["next_state"] is not None
+                and transition["next_action_mask"] is not None
+            )
+
+            if not has_next_state:
                 transition["next_state"] = transition["state"].copy()
 
                 transition["next_action_mask"] = np.zeros(
@@ -135,18 +143,19 @@ class DQNTransitionManager:
                     dtype=np.bool_
                 )
 
-                self.agent.remember(
-                    state=transition["state"],
-                    action=transition["action"],
-                    reward=transition["reward"],
-                    next_state=transition["next_state"],
-                    done=True,
-                    next_action_mask=transition["next_action_mask"]
-                )
+            self.agent.remember(
+                state=transition["state"],
+                action=transition["action"],
+                reward=transition["reward"],
+                next_state=transition["next_state"],
+                done=not has_next_state,
+                next_action_mask=transition["next_action_mask"]
+            )
 
-                self.agent.learn()
+            self.agent.learn()
 
-                del self.pending_transitions[request_id]
-                self.stored_transitions += 1
+            del self.pending_transitions[request_id]
+
+            self.stored_transitions += 1
 
         self.last_decision_request_id = None

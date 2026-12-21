@@ -21,7 +21,7 @@ class DQNAlgorithm(BaseAlgorithm):
         gamma=0.99,
         epsilon=1.0,
         epsilon_min=0.05,
-        epsilon_decay=0.9995,
+        epsilon_decay=0.99995,
         batch_size=64,
         replay_capacity=100000,
         target_update_frequency=1000,
@@ -189,7 +189,7 @@ class DQNAlgorithm(BaseAlgorithm):
         server_state = selected_server.get_resource_state()
 
         self.transition_manager.record_action(
-            request_id=request.request_id,
+            request=request,
             state=state,
             action=action,
             server_state=server_state
@@ -203,4 +203,4 @@ class DQNAlgorithm(BaseAlgorithm):
 
     def on_simulation_end(self):
         if self.transition_manager is not None:
-            self.transition_manager.finish_episode()
+            self.transition_manager.finish_episode(self.episode_end_time)
