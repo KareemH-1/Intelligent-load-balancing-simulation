@@ -1,13 +1,14 @@
 
 from .round_robin import RoundRobin
 from .least_loaded import LeastLoaded
-from ai.dqn.dqn_algorithm import DQNAlgorithm
+from ai.dqn.scoring_algorithm import ScoringDQNAlgorithm
 from .random_selection import RandomSelection
 from .weighted_round_robin import WeightedRoundRobin
 from .least_connections import LeastConnections
 from .weighted_least_connections import WeightedLeastConnections
 from .least_cpu import LeastCPU
 from .least_memory import LeastMemory
+from .locality_greedy import LocalityGreedy
 from .power_of_two import PowerOfTwoChoices
 from .shortest_queue import ShortestQueue
 
@@ -44,12 +45,13 @@ algorithm_registry = AlgorithmRegistry()
 
 algorithm_registry.register(RoundRobin)
 algorithm_registry.register(LeastLoaded)
-algorithm_registry.register(DQNAlgorithm)
+algorithm_registry.register(ScoringDQNAlgorithm)
 algorithm_registry.register(RandomSelection)
 algorithm_registry.register(WeightedRoundRobin)
 algorithm_registry.register(LeastConnections)
 algorithm_registry.register(WeightedLeastConnections)
 algorithm_registry.register(ShortestQueue)
 algorithm_registry.register(PowerOfTwoChoices)
+algorithm_registry.register(LocalityGreedy)
 algorithm_registry.register(LeastCPU)
 algorithm_registry.register(LeastMemory)

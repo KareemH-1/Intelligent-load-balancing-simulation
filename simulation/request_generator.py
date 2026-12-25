@@ -5,6 +5,9 @@ from simulation.request import Request
 
 
 class RequestGenerator:
+    # Share of arrivals per class, in the same order as REQUEST_PROFILES.
+    REQUEST_WEIGHTS = [0.34, 0.24, 0.12, 0.16, 0.14]
+
     REQUEST_PROFILES = {
         "light": {
             "cpu": (2, 8),
@@ -21,6 +24,16 @@ class RequestGenerator:
             "memory_mb": (400, 1000),
             "execution_time": (20, 45),
         },
+        "io": {
+            "cpu": (4, 12),
+            "memory_mb": (300, 700),
+            "execution_time": (10, 25),
+        },
+        "compute": {
+            "cpu": (25, 45),
+            "memory_mb": (100, 250),
+            "execution_time": (15, 35),
+        },
     }
 
     def __init__(self, seed=42):
@@ -29,8 +42,8 @@ class RequestGenerator:
 
     def generate_request(self, arrival_time):
         request_type = self.random.choices(
-            ["light", "medium", "heavy"],
-            weights=[0.50, 0.35, 0.15],
+            list(self.REQUEST_PROFILES),
+            weights=self.REQUEST_WEIGHTS,
             k=1
         )[0]
 
@@ -134,4 +147,8 @@ class RequestGenerator:
         return requests
 
     def generate_variable(self, duration, segments):
+        return self.generate_piecewise(duration, segments)
+
+    def generate_mixed(self, duration, segments):
+        """Several intervals with their own arrival rate in one run."""
         return self.generate_piecewise(duration, segments)

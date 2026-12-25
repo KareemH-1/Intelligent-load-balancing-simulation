@@ -1,5 +1,5 @@
 
-from .base_algorithms import BaseAlgorithm
+from .base_algorithms import BaseAlgorithm, break_ties
 
 
 class LeastLoaded(BaseAlgorithm):
@@ -9,23 +9,10 @@ class LeastLoaded(BaseAlgorithm):
         if not servers:
             return None
 
-        best_server = None
-        lowest_score = float("inf")
-
-        for server in servers:
-            if not server.is_available:
-                continue
-
-            cpu_usage = server.get_effective_cpu_usage()
-            memory_usage = server.get_effective_memory_usage_pct()
-
-            score = (
-                0.5 * cpu_usage
-                + 0.5 * memory_usage
+        def score(server):
+            return (
+                0.5 * server.get_effective_cpu_usage()
+                + 0.5 * server.get_effective_memory_usage_pct()
             )
 
-            if score < lowest_score:
-                lowest_score = score
-                best_server = server
-
-        return best_server
+        return break_ties(servers, score)

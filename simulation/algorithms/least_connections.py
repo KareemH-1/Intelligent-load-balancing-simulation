@@ -1,5 +1,5 @@
 
-from simulation.algorithms.base_algorithms import BaseAlgorithm
+from simulation.algorithms.base_algorithms import BaseAlgorithm, break_ties
 
 
 class LeastConnections(BaseAlgorithm):
@@ -9,7 +9,7 @@ class LeastConnections(BaseAlgorithm):
         if not servers:
             return None
 
-        return min(
+        return break_ties(
             servers,
-            key=lambda server: len(server.active_requests)
+            lambda server: len(server.active_requests)
         )

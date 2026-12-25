@@ -9,7 +9,8 @@ class DQNRewardCalculator:
         rejection_penalty=-1.0,
         latency_weight=0.4,
         waiting_weight=0.3,
-        resource_weight=0.3
+        resource_weight=0.3,
+        imbalance_weight=0.0
     ):
         if min(
             latency_weight,
@@ -33,6 +34,13 @@ class DQNRewardCalculator:
         self.latency_weight = latency_weight
         self.waiting_weight = waiting_weight
         self.resource_weight = resource_weight
+
+        if imbalance_weight < 0:
+            raise ValueError("Imbalance weight cannot be negative.")
+
+        # Penalises sending work to a server that already carries more than
+        # its fair share of the completed requests.
+        self.imbalance_weight = imbalance_weight
 
     def calculate_completion_reward(
         self,
@@ -82,11 +90,26 @@ class DQNRewardCalculator:
             np.clip(resource_pressure, 0.0, 1.0)
         )
 
+        imbalance_penalty = 0.0
+
+        completed_share = server_state_at_assignment.get("completed_share")
+        fair_share = server_state_at_assignment.get("fair_share")
+
+        if (
+            completed_share is not None
+            and fair_share is not None
+            and fair_share > 0
+        ):
+            excess = (completed_share - fair_share) / fair_share
+
+            imbalance_penalty = float(np.clip(excess, 0.0, 1.0))
+
         reward = (
             self.success_reward
             - self.latency_weight * latency_penalty
             - self.waiting_weight * waiting_penalty
             - self.resource_weight * resource_penalty
+            - self.imbalance_weight * imbalance_penalty
         )
 
         return float(reward)

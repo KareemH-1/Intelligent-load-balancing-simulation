@@ -1,5 +1,5 @@
 
-from simulation.algorithms.base_algorithms import BaseAlgorithm
+from simulation.algorithms.base_algorithms import BaseAlgorithm, break_ties
 
 
 class ShortestQueue(BaseAlgorithm):
@@ -9,9 +9,9 @@ class ShortestQueue(BaseAlgorithm):
         if not servers:
             return None
 
-        return min(
+        return break_ties(
             servers,
-            key=lambda server: (
+            lambda server: (
                 len(server.active_requests)
                 + len(server.request_queue)
             )

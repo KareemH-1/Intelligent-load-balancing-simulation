@@ -3,8 +3,11 @@ import numpy as np
 
 
 class DQNStateBuilder:
-    SERVER_FEATURES = 11
+    SERVER_FEATURES = 16
     REQUEST_NUMERIC_FEATURES = 3
+
+    # Queue counts and the expected finish time are scaled with log1p instead
+    QUEUE_CAP = 1000.0
 
     def __init__(
         self,
@@ -13,7 +16,9 @@ class DQNStateBuilder:
         request_types,
         max_execution_time=45,
         max_active_requests=20,
-        max_queue_length=20
+        max_queue_length=20,
+        max_recent_assignments=10,
+        max_seconds_since_assignment=300
     ):
         self.predictor = predictor
         self.server_ids = sorted(servers.keys())
@@ -36,6 +41,8 @@ class DQNStateBuilder:
         self.max_execution_time = max_execution_time
         self.max_active_requests = max_active_requests
         self.max_queue_length = max_queue_length
+        self.max_recent_assignments = max_recent_assignments
+        self.max_seconds_since_assignment = max_seconds_since_assignment
 
         self.max_cpu_capacity = 0.0
         self.max_memory_capacity = 0.0
@@ -68,13 +75,20 @@ class DQNStateBuilder:
             + len(self.request_types)
         )
 
+    def scale_queue(self, value):
+        return float(np.clip(
+            np.log1p(max(float(value), 0.0)) / np.log1p(self.QUEUE_CAP),
+            0.0, 1.0
+        ))
+
     def normalize(self, value, maximum):
         if maximum <= 0:
             return 0.0
 
         return float(np.clip(value / maximum, 0.0, 1.0))
 
-    def build_server_features(self, server, prediction):
+    def build_server_features(self, server, prediction, timestamp=None,
+                              is_last_chosen=False, request_type=None):
         current_cpu = server.get_effective_cpu_usage()
         current_memory = server.get_effective_memory_usage_pct()
 
@@ -98,18 +112,58 @@ class DQNStateBuilder:
             0
         )
 
+        recent_assignments = server.peek_recent_load(timestamp)
+
+        if server.last_assigned_at is None or timestamp is None:
+            seconds_since_assignment = self.max_seconds_since_assignment
+        else:
+            seconds_since_assignment = max(
+                0.0,
+                timestamp - server.last_assigned_at
+            )
+
         features = [
             self.normalize(current_cpu, 100.0),
             self.normalize(current_memory, 100.0),
             self.normalize(predicted_cpu, 100.0),
             self.normalize(predicted_memory, 100.0),
-            self.normalize(active_requests, self.max_active_requests),
-            self.normalize(queued_requests, self.max_queue_length),
+            self.scale_queue(active_requests),
+            self.scale_queue(queued_requests),
             self.normalize(cpu_capacity, self.max_cpu_capacity),
             self.normalize(memory_capacity, self.max_memory_capacity),
             float(server.is_available),
             float(server.is_standby),
-            self.normalize(observation_age, 300.0)
+            self.normalize(observation_age, 300.0),
+            self.normalize(recent_assignments, self.max_recent_assignments),
+            self.normalize(
+                seconds_since_assignment,
+                self.max_seconds_since_assignment
+            ),
+            float(bool(is_last_chosen)),
+            (
+                server.locality.affinity(
+                    server.vm_id, request_type, timestamp
+                )
+                if (server.locality is not None and request_type is not None)
+                else 0.0
+            ),
+            # Expected finish time for this request's class: the hand rule's
+            # ratio, given to the network explicitly while its components stay
+            # in the state so a correction can be learned.
+            self.scale_queue(
+                (
+                    len(server.active_requests)
+                    + len(server.request_queue) + 1.0
+                )
+                / (
+                    server.locality.speed(
+                        server.vm_id, request_type, timestamp
+                    )
+                    if (server.locality is not None
+                        and request_type is not None)
+                    else 1.0
+                )
+            )
         ]
 
         return features
@@ -178,7 +232,8 @@ class DQNStateBuilder:
 
             server_features = self.build_server_features(
                 server,
-                prediction
+                prediction,
+                timestamp
             )
 
             state_features.extend(server_features)

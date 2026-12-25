@@ -4,7 +4,7 @@ import torch.nn as nn
 
 
 class GRUForecaster(nn.Module):
-    def __init__(self, input_size=2, hidden_size=64, output_size=2):
+    def __init__(self, input_size=8, hidden_size=64, output_size=2):
         super().__init__()
 
         self.gru = nn.GRU(

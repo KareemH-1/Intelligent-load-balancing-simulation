@@ -110,5 +110,49 @@ class ReplayBuffer:
             next_action_masks
         )
 
+    def save(self, path, limit=20000):
+        """Persist the most recent transitions so training can resume."""
+        items = list(self.memory)[-limit:]
+
+        if not items:
+            return False
+
+        np.savez_compressed(
+            path,
+            states=np.array([item[0] for item in items], dtype=np.float16),
+            actions=np.array([item[1] for item in items], dtype=np.int64),
+            rewards=np.array([item[2] for item in items], dtype=np.float32),
+            next_states=np.array(
+                [item[3] for item in items], dtype=np.float16
+            ),
+            dones=np.array([item[4] for item in items], dtype=np.bool_),
+            masks=np.array([item[5] for item in items], dtype=np.bool_)
+        )
+
+        return True
+
+    def load(self, path):
+        with np.load(path) as archive:
+            states = archive["states"][:]
+            actions = archive["actions"][:]
+            rewards = archive["rewards"][:]
+            next_states = archive["next_states"][:]
+            dones = archive["dones"][:]
+            masks = archive["masks"][:]
+
+        self.memory.clear()
+
+        for index in range(len(actions)):
+            self.memory.append((
+                states[index].astype(np.float32),
+                int(actions[index]),
+                float(rewards[index]),
+                next_states[index].astype(np.float32),
+                bool(dones[index]),
+                masks[index].astype(np.bool_)
+            ))
+
+        return len(self.memory)
+
     def __len__(self):
         return len(self.memory)

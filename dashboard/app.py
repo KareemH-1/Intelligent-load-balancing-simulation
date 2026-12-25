@@ -1,322 +1,335 @@
 import base64
 import sys
+import traceback
 from pathlib import Path
 
-import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from simulation.algorithms.registry import algorithm_registry
-from dashboard.experiment_runner import run_experiment
-
-
-RESULTS_DIRECTORY = PROJECT_ROOT / "results"
-HISTORY_PATH = RESULTS_DIRECTORY / "dashboard_experiments.csv"
-AGGREGATE_PATH = RESULTS_DIRECTORY / "all_scenarios_comparison.csv"
-
-DQN_COLOR = "#4CC9F0"
-OTHER_COLORS = [
-    "#94A3B8", "#B69CFF", "#FFB454", "#4ADE9C", "#F87171",
-    "#60A5FA", "#E879F9", "#A3E635", "#FB923C", "#2DD4BF"
-]
-
-MINIMIZE_METRICS = {
-    "average_response_time", "p95_response_time", "average_waiting_time",
-    "p95_waiting_time", "rejection_rate_pct", "pending_rate_pct",
-    "average_load_std_dev_pct", "average_load_cv",
-    "average_cpu_utilization_pct", "average_memory_utilization_pct",
-    "total_scaling_events"
-}
-
-MAXIMIZE_METRICS = {"throughput", "completion_rate_pct"}
-
-METRICS = {
-    "average_response_time": "Average response time",
-    "p95_response_time": "P95 response time",
-    "average_waiting_time": "Average waiting time",
-    "p95_waiting_time": "P95 waiting time",
-    "throughput": "Throughput",
-    "completion_rate_pct": "Completion rate",
-    "rejection_rate_pct": "Rejection rate",
-    "pending_rate_pct": "Pending rate",
-    "average_cpu_utilization_pct": "CPU utilization",
-    "average_memory_utilization_pct": "Memory utilization",
-    "average_load_std_dev_pct": "Load standard deviation",
-    "average_load_cv": "Load coefficient of variation",
-    "average_active_servers": "Average active servers",
-    "average_active_standby_servers": "Active standby servers",
-    "total_scaling_events": "Scaling events"
-}
-
+from dashboard import charts, runs, ui
 
 st.set_page_config(
-    page_title="Adaptive Load Balancing",
-    page_icon="⚖️",
+    page_title="Adaptive load balancing",
+    page_icon="⚖",
     layout="wide",
-    initial_sidebar_state="collapsed"
+    initial_sidebar_state="collapsed",
 )
 
-
-# ---------------------------------------------------------
-# THEME
-# ---------------------------------------------------------
-
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
-:root { color-scheme: dark; }
-.stApp { background: #0E1626; color: #D5DEEC; }
-.stApp p, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
-.stApp button, .stApp input { font-family: 'IBM Plex Sans', system-ui, sans-serif; }
-[data-testid="stHeader"] { background: transparent; }
-[data-testid="stSidebar"] { display: none; }
-.block-container { max-width: 1280px; padding: 3.5rem 2rem 4rem; }
-.stApp h1 { font-size: 2rem; color: #F4F7FC; padding-bottom: .25rem; }
-.stApp h2, .stApp h3, .stApp h4 { color: #F4F7FC; margin-top: .75rem; }
-.stApp p, .stApp label { color: #D5DEEC; }
-
-/* Navbar */
-.st-key-navbar { background: #16213A; border: 1px solid #2A3A5C; border-radius: 14px;
-    padding: .7rem 1.1rem; margin-bottom: 1.75rem; }
-.brand { color: #F4F7FC; font-size: 1.15rem; font-weight: 700; white-space: nowrap; }
-.st-key-navbar [data-testid="stRadio"], .st-key-navbar [data-testid="stRadio"] > div { width: 100%; }
-.st-key-navbar [role="radiogroup"] { justify-content: flex-end; gap: .35rem; }
-.st-key-navbar [role="radiogroup"] label { padding: .45rem 1rem; border-radius: 9px; margin: 0; cursor: pointer; }
-.st-key-navbar [role="radiogroup"] label > div:first-child { display: none; }
-.st-key-navbar [role="radiogroup"] label:hover { background: #22304F; }
-.st-key-navbar [role="radiogroup"] label:has(input:checked) { background: #4CC9F0; }
-.st-key-navbar [role="radiogroup"] label:has(input:checked) p { color: #07111F; font-weight: 600; }
-.st-key-navbar [role="radiogroup"] label:has(input:focus-visible) { outline: 2px solid #F4F7FC; }
-
-/* Surfaces and controls */
-.stApp .subtitle { color: #93A4C3; margin-bottom: 1.5rem; }
-[data-testid="stMetric"], [data-testid="stForm"], [data-testid="stExpander"] details {
-    background: #16213A; border: 1px solid #2A3A5C; border-radius: 12px; }
-[data-testid="stMetric"] { padding: 1rem 1.25rem; }
-[data-testid="stForm"] { padding: 1.5rem 1.75rem; }
-[data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="input"] input {
-    background: #0E1626 !important; color: #F4F7FC !important; }
-[data-testid="stNumberInput"] button { background: #22304F; color: #D5DEEC; }
-[data-baseweb="tag"] { background: #22304F !important; }
-.stTabs [data-baseweb="tab-list"] { gap: 1.5rem; }
-.stButton button, .stFormSubmitButton button, .stDownloadButton button {
-    border-radius: 9px; font-weight: 600; min-height: 2.75rem;
-    background: #22304F; color: #F4F7FC; border: 1px solid #2A3A5C; }
-.stFormSubmitButton button { background: #4CC9F0; border: 0; }
-.stFormSubmitButton button p { color: #07111F; }
-.algorithm-card { background: #16213A; border: 1px solid #2A3A5C; border-radius: 12px;
-    padding: 1rem; min-height: 108px; margin-bottom: .75rem; }
-.algorithm-name { color: #F4F7FC; font-weight: 600; }
-.algorithm-status { color: #93A4C3; font-size: .82rem; margin-top: .5rem; }
-hr { border-color: #2A3A5C; margin: 1.75rem 0; }
-</style>
-""", unsafe_allow_html=True)
+ui.install()
 
 
-def page_header(title, subtitle):
-    st.title(title)
-    st.markdown(f'<p class="subtitle">{subtitle}</p>', unsafe_allow_html=True)
+# ---------------------------------------------------------------------------
+# Navigation
+# ---------------------------------------------------------------------------
 
-
-# ---------------------------------------------------------
-# NAVIGATION
-# ---------------------------------------------------------
+PAGES = ["Project", "System", "Demo", "Comparison"]
 
 if "page" not in st.session_state:
-    st.session_state["page"] = "Overview"
+    st.session_state["page"] = "Project"
 
-if "last_experiment" not in st.session_state:
-    st.session_state["last_experiment"] = None
+try:
+    requested = st.query_params.get("page")
+    if requested in PAGES:
+        st.session_state["page"] = requested
+except Exception:
+    pass
 
 with st.container(key="navbar"):
     brand_column, nav_column = st.columns([1, 2], vertical_alignment="center")
-    brand_column.markdown('<div class="brand">Load Balance AI</div>', unsafe_allow_html=True)
+    brand_column.markdown(
+        '<div class="brand">Adaptive load balancing '
+        '<span>&nbsp;/ GRU + DQN </span></div>',
+        unsafe_allow_html=True,
+    )
     page = nav_column.radio(
         "Main navigation",
-        ["Overview", "Experiments", "Historical Results"],
+        PAGES,
         horizontal=True,
         label_visibility="collapsed",
-        key="page"
+        key="page",
     )
 
 
-# ---------------------------------------------------------
-# DATA LOADING
-# ---------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Run helpers
+# ---------------------------------------------------------------------------
 
-@st.cache_data
-def read_csv_file(path_string, modified_time):
-    return pd.read_csv(path_string)
+class Progress:
+    """A progress indicator around one run of every algorithm."""
+
+    def __init__(self, label):
+        self.slot = st.empty()
+        self.label = label
+        self.done = 0
+
+    def __call__(self, algorithm, status, value, metrics):
+        if status == "completed":
+            self.done += 1
+        total = len(runs.ALGORITHMS)
+        fraction = min(1.0, (self.done + (value or 0)) / total)
+        self.slot.progress(fraction, text=f"{self.label}: {algorithm}")
+
+    def clear(self):
+        self.slot.empty()
 
 
-def load_historical_results():
-    if AGGREGATE_PATH.exists():
-        sources = [(AGGREGATE_PATH, AGGREGATE_PATH.name)]
+def run_or_explain(shape, scaling=False, refresh=False):
+    label = runs.SHAPES[shape]["label"].lower()
+    pool = "forecast-scaled pool" if scaling else "fixed pool"
+    progress = Progress(f"Simulating {label}, {pool}")
+    try:
+        summary = runs.get_run(
+            shape, scaling=scaling, progress=progress, refresh=refresh
+        )
+    except Exception as error:
+        progress.clear()
+        st.error(
+            f"The run could not be completed: {type(error).__name__}: {error}"
+        )
+        with st.expander("Details"):
+            st.code(traceback.format_exc())
+        return None
+    progress.clear()
+    return summary
+
+
+def ordinal(number):
+    if 10 <= number % 100 <= 20:
+        suffix = "th"
     else:
-        sources = [
-            (RESULTS_DIRECTORY / f"{name}_comparison.csv", f"{name}_comparison.csv")
-            for name in ["steady", "spike", "burst"]
-        ]
-
-    sources.append((HISTORY_PATH, "Dashboard experiments"))
-    frames = []
-
-    for path, label in sources:
-        if not path.exists():
-            continue
-
-        try:
-            frame = read_csv_file(str(path), path.stat().st_mtime)
-            frame["source_file"] = label
-            frames.append(frame)
-        except Exception as error:
-            st.warning(f"Could not load {path.name}: {error}")
-
-    if not frames:
-        return pd.DataFrame()
-
-    data = pd.concat(frames, ignore_index=True)
-
-    for column in ["algorithm", "scenario"]:
-        if column in data.columns:
-            data[column] = data[column].astype(str)
-
-    return data
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
 
 
-def save_experiment(experiment):
-    RESULTS_DIRECTORY.mkdir(parents=True, exist_ok=True)
-
-    frame = pd.DataFrame(experiment["metrics"])
-
-    for key in ["scenario", "duration", "seed", "scaling_enabled"]:
-        frame[key] = experiment[key]
-
-    if HISTORY_PATH.exists():
-        frame = pd.concat([pd.read_csv(HISTORY_PATH), frame], ignore_index=True)
-
-    frame.to_csv(HISTORY_PATH, index=False)
+def router_by_name(summary, name):
+    return next(r for r in summary["routers"] if r["name"] == name)
 
 
-# ---------------------------------------------------------
-# CHART HELPERS
-# ---------------------------------------------------------
-
-def algorithm_color(name):
-    """Give each algorithm the same colour on every chart."""
-    if str(name).strip().lower() == "dqn":
-        return DQN_COLOR
-
-    names = sorted(algorithm_registry.get_available_algorithms())
-    position = names.index(name) if name in names else 0
-
-    return OTHER_COLORS[position % len(OTHER_COLORS)]
+def best_router(summary):
+    return max(summary["routers"], key=lambda r: r["completion"])
 
 
-def show_chart(figure, title, x_title=None, y_title=None, legend=False):
-    axis = dict(gridcolor="#2A3A5C", zerolinecolor="#2A3A5C", automargin=True)
+# Two cells are the same figure when they differ by less than this; the tables
+# print two decimals, so a smaller difference is not visible on the page.
+TIE = 0.005
 
-    figure.update_layout(
-        template="plotly_dark",
-        paper_bgcolor="#16213A",
-        plot_bgcolor="#16213A",
-        font=dict(family="IBM Plex Sans, sans-serif", color="#D5DEEC", size=12),
-        title=title,
-        height=400,
-        margin=dict(l=20, r=20, t=60, b=40),
-        showlegend=legend,
-        legend=dict(orientation="h", yanchor="top", y=-0.25, x=0),
-        xaxis=dict(title=x_title, **axis),
-        yaxis=dict(title=y_title, **axis)
+
+ROUTER_BASIS = {
+    "DQN": "learned score per machine, with the forecast in its state",
+    "Shortest Queue": "fewest requests waiting",
+    "Round Robin": "fixed rotation through the pool",
+    "Power of Two Choices": "two machines at random, the lower average CPU and memory",
+    "Least Connections": "fewest active requests",
+    "Least Loaded": "lowest average CPU and memory utilisation",
+    "Least CPU": "lowest CPU utilisation",
+    "Least Memory": "lowest memory utilisation",
+    "Random": "uniform choice from the pool",
+    "Weighted Round Robin": "rotation weighted by machine capacity",
+    "Weighted Least Connections": "active requests divided by CPU capacity",
+}
+
+
+# ---------------------------------------------------------------------------
+# Page 1: the project
+# ---------------------------------------------------------------------------
+
+def page_project():
+    st.title("The Project")
+
+    ui.lede(
+        "a GRU forecaster, a DQN router, and a pool manager that switches machines on and off based on the forecast, all tested on real data from a cluster of 20 virtual machines."
     )
 
-    st.plotly_chart(figure, width="stretch", theme=None)
+    facts = runs.dataset_facts()
+    machines = runs.machine_capacities()
 
+    ui.section("The data", first=True)
 
-def comparison_chart(data, metric, title, scenario=None):
-    if data.empty or metric not in data.columns:
-        st.info(f"No data available for {title.lower()}.")
-        return
+    ui.kpis([
+        (f"{facts['rows']:,}", "", "number of rows, CPU and memory", False),
+        (f"{facts['machines']}", "", "machines monitored", False),
+        (f"{facts['days']}", " days", "of continuous history", False),
+        (f"{facts['step_minutes']}", " min", "between readings", False),
+    ])
 
-    frame = data.copy()
+    ui.note(
+        "The simulator replays this file rather than inventing machine "
+        "behaviour: capacity, memory and load for each machine come from the "
+        "recorded series."
+    )
 
-    if scenario and scenario != "All scenarios":
-        frame = frame[frame["scenario"] == scenario]
+    ui.section("The machines")
 
-    frame[metric] = pd.to_numeric(frame[metric], errors="coerce")
-    frame = frame.dropna(subset=[metric])
+    lowest = min(machines, key=lambda m: m["mhz"])
+    highest = max(machines, key=lambda m: m["mhz"])
+    ratio = highest["mhz"] / lowest["mhz"]
 
-    if frame.empty:
-        st.info(f"No numeric values for {title.lower()}.")
-        return
+    st.markdown(f"**CPU capacity of the {len(machines)} machines**")
+    charts.show(charts.capacity_chart(machines), key="capacity")
+    ui.note(
+        f"{lowest['mhz'] / 1000:.1f} GHz to {highest['mhz'] / 1000:.1f} GHz"
+        "the same work in half the time, so the pool is not a set of identical "
+        "slots."
+    )
 
-    # Repeated runs are averaged so their bars do not overlap.
-    frame = frame.groupby(["scenario", "algorithm"], as_index=False)[metric].mean()
-    grouped = scenario == "All scenarios"
-    figure = go.Figure()
+    ui.section("The workloads")
 
-    for algorithm in frame["algorithm"].unique():
-        subset = frame[frame["algorithm"] == algorithm]
+    profiles = {shape: runs.workload_profile(shape) for shape in runs.SHAPE_ORDER}
+    charts.show(charts.workload_panels(profiles), key="workload")
+    ui.note(
+        "Four shapes of traffic, each thirty minutes long: steady at two requests a "
+        "second, one four-minute surge, four steps up to ten a second, and a "
+        "cycle with bursts on top. Every comparison in the project uses these "
+        "four."
+    )
 
-        figure.add_trace(go.Bar(
-            x=subset["scenario"] if grouped else subset["algorithm"],
-            y=subset[metric],
-            name=algorithm,
-            marker_color=algorithm_color(algorithm),
-            hovertemplate="<b>%{fullData.name}</b><br>%{x}<br>%{y:.4f}<extra></extra>"
-        ))
+    ui.section("The algorithms")
 
-    figure.update_layout(barmode="group")
+    st.markdown(
+        f"**{len(runs.ALGORITHMS)} algorithms, compared on identical traffic**"
+    )
 
-    show_chart(
-        figure,
-        title,
-        x_title="Scenario" if grouped else None,
-        y_title=METRICS.get(metric, metric),
-        legend=grouped
+    rows = []
+    for name in runs.ALGORITHMS:
+        rows.append({
+            "cells": [name, ROUTER_BASIS.get(name, "")],
+            "css": "ours" if name == runs.LEARNED else "",
+            "best_col": None,
+        })
+
+    ui.table(
+        ["Algorithm", "Decides by"],
+        rows,
+        caption=(
+            "All eleven are registered in the project's algorithm registry and "
+            "run on the same requests, the same pool and the same pool manager."
+        ),
+        left=[1],
+    )
+
+    ui.section("The system")
+
+    ui.claim(
+        "our model scores every machine before each request, a GRU "
+        "forecaster predicts machine resources fifteen minutes ahead, and a pool "
+        "manager switches machines on and off on that prediction."
+    )
+
+    ui.note(
+        "The demo replays one workload through all eleven algorithms at once, "
+        "thirty minutes of simulated time in a few seconds, and the comparison "
+        "runs the same test on all four workloads."
     )
 
 
-# ---------------------------------------------------------
-# ARCHITECTURE
-# ---------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Page 2: the system
+# ---------------------------------------------------------------------------
+
+def page_system():
+    st.title("The System Architecture")
+
+    ui.lede(
+        "The simulator replays real machine capacity from the server resources file. On "
+        "top of it sit three parts: the router that picks a machine, the "
+        "forecaster that predicts pressure, and the manager that switches "
+        "machines on and off."
+    )
+
+    ui.section("How a request moves through the system", first=True)
+
+    encoded = base64.b64encode(architecture_svg().encode("utf-8")).decode("ascii")
+    st.markdown(
+        '<div style="overflow-x:auto">'
+        f'<img src="data:image/svg+xml;base64,{encoded}" alt="Request generator, '
+        'load balancer, simulation engine, server pool and metrics, with the DQN '
+        'agent and the GRU forecaster feeding the routing decision and the '
+        'resource manager." style="width:100%;min-width:820px">'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    ui.section("Components: ")
+
+    router_column, forecast_column, manager_column = st.columns(3, gap="large")
+
+    with router_column:
+        st.markdown("**The router**")
+        st.markdown(
+            "A DQN scores every machine and picks one. It sees each "
+            "machine's current and predicted CPU and memory, how many requests "
+            "it holds, its capacity, whether it is a standby, and how recently "
+            "it served this class of request. Trained offline; it does not "
+            "learn during a run."
+        )
+
+    with forecast_column:
+        st.markdown("**The forecaster**")
+        st.markdown(
+            "A GRU reads the last hour of per-machine CPU and memory and "
+            "predicts both fifteen minutes ahead. The router sees the "
+            "prediction as part of its state; the manager uses it to decide "
+            "whether to add a machine."
+        )
+
+    with manager_column:
+        st.markdown("**The pool manager**")
+        st.markdown(
+            "When predicted pressure passes the scale-out threshold the manager "
+            "activates a standby machine, which takes time to warm up. When "
+            "pressure falls it drains a machine and switches it off."
+        )
+
+    ui.section("The forecast, on held-out history")
+
+    trace = runs.forecast_trace()
+
+    if trace is None:
+        st.warning("The forecaster produced no predictions for this window.")
+        return
+
+    charts.show(charts.forecast_chart(trace), key="forecast")
+
+    ui.note(
+        "Dotted line: what the model said this machine would be doing fifteen "
+        "minutes later, over the most recent day of held-out history."
+    )
+
 
 def architecture_svg():
-    """Build the animated architecture diagram."""
+    machines = len(runs.machine_capacities())
+    standby = runs.BASE["standby_server_count"]
     nodes = [
-        (20, 190, "Request generator", "Steady, spike, burst", "#4CC9F0"),
-        (265, 190, "Load balancer", "Algorithm registry", "#4CC9F0"),
-        (510, 190, "Simulation engine", "Virtual clock, events", "#4CC9F0"),
-        (755, 190, "Server pool", "20 historical + 3 standby", "#4CC9F0"),
-        (1000, 190, "Metrics collector", "Latency, throughput", "#4ADE9C"),
-        (265, 40, "DQN agent", "Picks a server", "#4CC9F0"),
-        (510, 40, "GRU predictor", "5-minute CPU and memory", "#B69CFF"),
-        (755, 340, "Resource manager", "Scale out, scale in", "#FFB454")
+        (20, 190, "Request generator", "Four workload shapes", "#4CC9F0"),
+        (265, 190, "Load balancer", "Eleven routers", "#4CC9F0"),
+        (510, 190, "Simulation engine", "Queues and service", "#4CC9F0"),
+        (755, 190, "Server pool", f"{machines} machines, {standby} standby", "#4CC9F0"),
+        (1000, 190, "Metrics", "Completion, latency", "#4ADE9C"),
+        (265, 40, "DQN router", "Picks a machine", "#4CC9F0"),
+        (510, 40, "GRU forecaster", "15 minutes ahead", "#B69CFF"),
+        (755, 340, "Pool manager", "Scale out, scale in", "#FFB454"),
     ]
-    # path, colour, label, label x, label y
     links = [
         ("M210 225H265", "#4CC9F0", "", 0, 0),
         ("M455 225H510", "#4CC9F0", "", 0, 0),
         ("M700 225H755", "#4CC9F0", "", 0, 0),
         ("M945 225H1000", "#4ADE9C", "", 0, 0),
-        ("M510 75H455", "#B69CFF", "Forecast", 482, 65),
-        ("M360 110V190", "#4CC9F0", "Selected server", 415, 155),
-        ("M1095 190V75H700", "#B69CFF", "Resource history", 900, 65),
-        ("M605 110V375H755", "#B69CFF", "Predicted pressure", 672, 395),
-        ("M850 340V260", "#FFB454", "Activate or deactivate", 935, 305)
+        ("M510 75H455", "#B69CFF", "forecast", 482, 65),
+        ("M360 110V190", "#4CC9F0", "chosen machine", 415, 155),
+        ("M1095 190V75H700", "#B69CFF", "resource history", 900, 65),
+        ("M605 110V375H755", "#B69CFF", "predicted pressure", 672, 395),
+        ("M850 340V260", "#FFB454", "switch on or off", 935, 305),
     ]
     parts = [
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1210 440" '
         'font-family="system-ui,sans-serif" text-anchor="middle">'
-        '<style>.f{stroke-dasharray:7 7;animation:m 1s linear infinite}'
-        '@keyframes m{to{stroke-dashoffset:-14}}'
-        '@media(prefers-reduced-motion:reduce){.f{animation:none}.d{display:none}}</style>'
-        '<rect width="1210" height="440" rx="14" fill="#111B30"/>'
+        "<style>.f{stroke-dasharray:7 7;animation:m 1s linear infinite}"
+        "@keyframes m{to{stroke-dashoffset:-14}}"
+        "@media(prefers-reduced-motion:reduce){.f{animation:none}.d{display:none}}</style>"
+        '<rect width="1210" height="440" rx="6" fill="#111B30"/>'
     ]
 
     for number, (path, color, label, x, y) in enumerate(links):
@@ -326,548 +339,586 @@ def architecture_svg():
             f'begin="{number * 0.2:.1f}s" repeatCount="indefinite" path="{path}"/></circle>'
         )
         if label:
-            parts.append(f'<text x="{x}" y="{y}" fill="#93A4C3" font-size="12">{label}</text>')
+            parts.append(f'<text x="{x}" y="{y}" fill="#8B9BB8" font-size="12">{label}</text>')
 
     for x, y, title, detail, color in nodes:
         parts.append(
-            f'<rect x="{x}" y="{y}" width="190" height="70" rx="11" fill="#1A2742" stroke="{color}" stroke-width="1.5"/>'
-            f'<text x="{x + 95}" y="{y + 30}" fill="#F4F7FC" font-size="15" font-weight="600">{title}</text>'
-            f'<text x="{x + 95}" y="{y + 51}" fill="#93A4C3" font-size="12">{detail}</text>'
+            f'<rect x="{x}" y="{y}" width="190" height="70" rx="6" fill="#1A2742" '
+            f'stroke="{color}" stroke-width="1.5"/>'
+            f'<text x="{x + 95}" y="{y + 30}" fill="#F4F7FC" font-size="15" '
+            f'font-weight="600">{title}</text>'
+            f'<text x="{x + 95}" y="{y + 51}" fill="#8B9BB8" font-size="12">{detail}</text>'
         )
 
     return "".join(parts) + "</svg>"
 
 
-def render_architecture():
-    st.subheader("System architecture")
-    st.caption("How requests, forecasts and scaling decisions move through the system.")
+# ---------------------------------------------------------------------------
+# Page 3: the demo
+# ---------------------------------------------------------------------------
 
-    encoded = base64.b64encode(architecture_svg().encode("utf-8")).decode("ascii")
-    st.markdown(
-        '<div style="overflow-x:auto">'
-        f'<img src="data:image/svg+xml;base64,{encoded}" '
-        'alt="Requests pass through the load balancer, engine and servers to metrics. '
-        'GRU forecasts feed the DQN agent and resource manager." '
-        'style="width:100%;min-width:850px"></div>',
-        unsafe_allow_html=True
+def page_demo():
+    st.title("One workload, eleven routers, the same requests")
+
+    ui.lede(
+        "A thirty-minute run. Every router receives the same requests, in the same "
+        "order, on the same pool of machines; only the choice of machine "
+        "differs. The run is made twice, once with the pool fixed and once with "
+        "the pool growing on the forecast, because those answer two different "
+        "questions."
     )
 
-    st.markdown("#### How the pipeline works")
-    col1, col2 = st.columns(2, gap="large")
+    controls, pool_choice, action = st.columns([3, 2, 1], vertical_alignment="bottom")
 
-    with col1:
-        st.markdown("**Request processing**")
-        st.write(
-            "The workload generator creates requests. The selected algorithm "
-            "routes each request to a server, and the simulation engine handles "
-            "queues, execution, completion, and rejection."
-        )
-        st.markdown("**DQN routing**")
-        st.write(
-            "The GRU forecast is included in the DQN state. The trained DQN "
-            "checkpoint selects an eligible server. It is not retrained during "
-            "dashboard experiments."
+    with controls:
+        shape = st.selectbox(
+            "Workload",
+            runs.SHAPE_ORDER,
+            index=runs.SHAPE_ORDER.index("saturated"),
+            format_func=lambda key: f"{runs.SHAPES[key]['label']} — {runs.SHAPES[key]['blurb']}",
+            key="demo_shape",
         )
 
-    with col2:
-        st.markdown("**Scale out**")
-        st.write(
-            "Scale out activates an available standby server when predicted "
-            "resource pressure exceeds the scale-out threshold. This adds "
-            "processing capacity."
-        )
-        st.markdown("**Scale in**")
-        st.write(
-            "Scale in deactivates an eligible active standby server when "
-            "predicted pressure falls below the scale-in threshold. A server "
-            "cannot be deactivated while it has active or queued requests."
+    with pool_choice:
+        scaled = st.selectbox(
+            "Pool",
+            [False, True],
+            format_func=lambda on: (
+                "Forecast-scaled pool" if on else "Fixed pool"
+            ),
+            key="demo_pool",
         )
 
+    with action:
+        refresh = st.button("Run again", width="stretch")
 
-# ---------------------------------------------------------
-# OVERVIEW
-# ---------------------------------------------------------
+    fixed = run_or_explain(shape, scaling=False, refresh=refresh)
+    growing = run_or_explain(shape, scaling=True, refresh=refresh)
 
-def render_overview():
-    page_header("Performance overview", "Historical benchmark results and system architecture.")
-
-    data = load_historical_results()
-
-    if data.empty:
-        st.warning("No historical comparison CSV was found in the results folder.")
-        render_architecture()
+    if fixed is None or growing is None:
         return
 
-    if not {"algorithm", "scenario"}.issubset(data.columns):
-        st.error("Historical results are missing algorithm or scenario columns.")
-        return
+    summary = growing if scaled else fixed
+    learned = router_by_name(summary, runs.LEARNED)
+    best = best_router(summary)
+    servers_on = max((p[1] for p in learned["pool"]), default=0)
+    servers_start = learned["pool"][0][1] if learned["pool"] else 0
 
-    scenarios = sorted(data["scenario"].dropna().unique())
-    scenario = st.selectbox(
-        "Benchmark scenario",
-        ["All scenarios"] + scenarios,
-        key="overview_scenario"
+    pool_kpi = (
+        (f"{servers_start} → {servers_on}", "", "machines on, start to peak", False)
+        if scaled else
+        (f"{servers_start}", "", "machines in the pool, fixed", False)
     )
 
-    filtered = data if scenario == "All scenarios" else data[data["scenario"] == scenario]
-
-    col1, col2, col3, col4 = st.columns(4)
-    col1.metric("Benchmark records", len(filtered))
-    col2.metric("Algorithms", filtered["algorithm"].nunique())
-    col3.metric("Scenarios", filtered["scenario"].nunique())
-    col4.metric("DQN records", int((filtered["algorithm"].str.lower() == "dqn").sum()))
-
-    st.divider()
-    st.subheader("Algorithm performance")
-    st.caption("Bars show the mean of all matching runs, including runs with different settings.")
-
-    groups = {
-        "Response time": ["average_response_time", "p95_response_time"],
-        "Delivery": ["throughput", "completion_rate_pct", "pending_rate_pct"],
-        "Resources": [
-            "average_cpu_utilization_pct",
-            "average_memory_utilization_pct",
-            "average_load_std_dev_pct"
-        ]
-    }
-
-    for tab, metrics in zip(st.tabs(list(groups)), groups.values()):
-        with tab:
-            columns = st.columns(2)
-
-            for index, metric in enumerate(metrics):
-                with columns[index % 2]:
-                    comparison_chart(filtered, metric, METRICS[metric], scenario)
-
-    st.divider()
-    render_architecture()
-
-
-# ---------------------------------------------------------
-# EXPERIMENT RESULT ANALYSIS
-# ---------------------------------------------------------
-
-def pareto_analysis(data, objectives):
-    if data.empty or not objectives:
-        return pd.DataFrame()
-
-    valid = data.copy()
-
-    for metric in objectives:
-        valid[metric] = pd.to_numeric(valid[metric], errors="coerce")
-
-    valid = valid.dropna(subset=objectives).reset_index(drop=True)
-
-    if valid.empty:
-        return valid
-
-    # Flip maximised metrics so that lower is always better.
-    scores = valid[objectives].copy()
-
-    for metric in objectives:
-        if metric not in MINIMIZE_METRICS:
-            scores[metric] = -scores[metric]
-
-    values = scores.to_numpy()
-    valid["pareto_status"] = [
-        "Dominated"
-        if ((values <= row).all(axis=1) & (values < row).any(axis=1)).any()
-        else "Non-dominated"
-        for row in values
+    kpis = [
+        (f"{summary['total_requests']:,}", "", "requests in the run", False),
+        (
+            f"{best['completion']:.2f}",
+            "%",
+            (
+                "best of the eleven, the learned router"
+                if best["name"] == runs.LEARNED else
+                f"best of the eleven, {best['name']}"
+            ),
+            best["name"] == runs.LEARNED,
+        ),
     ]
 
-    return valid
+    if best["name"] != runs.LEARNED:
+        kpis.append(
+            (f"{learned['completion']:.2f}", "%", "finished by the learned router", True)
+        )
 
+    kpis.append(pool_kpi)
 
-def render_experiment_results(experiment):
-    data = pd.DataFrame(experiment["metrics"])
+    ui.kpis(kpis)
 
-    st.divider()
-    st.header("Experiment results")
-    st.caption(
-        f"{experiment['scenario'].title()} workload, "
-        f"{experiment['total_requests']:,} requests, "
-        f"{len(experiment['algorithms'])} algorithms"
+    ui.section("The run, minute by minute", first=True)
+
+    charts.show(
+        charts.pressure_chart(summary, show_pool=scaled),
+        key=f"pressure-{shape}-{int(scaled)}",
+    )
+    ui.note(
+        "Requests that have arrived and not yet finished, running total, one line "
+        "per router, in thirty-second bins. A line that keeps climbing is a router "
+        "falling behind."
+        + (
+            " Below it, the machines switched on during the run, for the learned "
+            "router."
+            if scaled else
+            " The pool is fixed, so no machine is switched on."
+        )
     )
 
-    comparison_tab, scaling_tab, pareto_tab, raw_tab = st.tabs(
-        ["Comparison", "AI and scaling", "Multi-objective", "Raw results"]
-    )
+    ui.section("The same run with the pool fixed and with it growing")
 
-    with comparison_tab:
-        keys = [
-            "average_response_time", "p95_response_time", "average_waiting_time",
-            "throughput", "completion_rate_pct", "rejection_rate_pct",
-            "pending_rate_pct", "average_cpu_utilization_pct",
-            "average_memory_utilization_pct", "average_load_std_dev_pct"
-        ]
-        metric = st.selectbox(
-            "Comparison metric",
-            [key for key in keys if key in data.columns],
-            format_func=METRICS.get,
-            key="experiment_metric"
-        )
+    fixed_by_name = {r["name"]: r for r in fixed["routers"]}
+    growing_by_name = {r["name"]: r for r in growing["routers"]}
 
-        figure = go.Figure(go.Bar(
-            x=data["algorithm"],
-            y=data[metric],
-            marker_color=[algorithm_color(name) for name in data["algorithm"]],
-            text=[f"{value:.3f}" for value in data[metric]],
-            textposition="outside",
-            cliponaxis=False
-        ))
-        show_chart(figure, METRICS[metric], y_title=METRICS[metric])
-
-        st.subheader("Full metrics table")
-        st.dataframe(data, width="stretch", hide_index=True)
-        st.download_button(
-            "Download experiment CSV",
-            data=data.to_csv(index=False).encode("utf-8"),
-            file_name="experiment_results.csv",
-            mime="text/csv",
-            width="stretch"
-        )
-
-    with scaling_tab:
-        st.subheader("AI and resource management")
-
-        raw_results = experiment["raw_results"]
-        selected_algorithm = st.selectbox("Algorithm", list(raw_results), key="ai_algorithm")
-        raw = raw_results[selected_algorithm]
-
-        if selected_algorithm == "DQN":
-            st.info(
-                "DQN used the trained checkpoint in inference mode. Its state "
-                "builder uses server conditions, GRU forecasts, and incoming "
-                "request features."
-            )
-
-        st.markdown("#### Server resource states")
-        server_data = pd.DataFrame.from_dict(raw["server_states"], orient="index")
-        server_data.index.name = "Server ID"
-        st.dataframe(server_data, width="stretch")
-
-        st.markdown("#### Scaling history")
-        scaling_data = pd.DataFrame(raw["scaling_history"])
-
-        if scaling_data.empty:
-            st.info("No scaling decisions were recorded.")
-        else:
-            st.dataframe(scaling_data, width="stretch", hide_index=True)
-
-            if "action" in scaling_data.columns:
-                counts = scaling_data["action"].value_counts()
-                figure = go.Figure(go.Bar(
-                    x=counts.index.astype(str),
-                    y=counts.values,
-                    marker_color="#FFB454"
-                ))
-                show_chart(figure, "Scaling decisions", y_title="Count")
-
-        st.caption(
-            "Per-request DQN decisions and full GRU prediction histories are "
-            "not currently returned by the simulation engine."
-        )
-
-    with pareto_tab:
-        st.subheader("Pareto analysis")
-
-        available = [
-            key for key in METRICS
-            if key in data.columns and key in MINIMIZE_METRICS | MAXIMIZE_METRICS
-        ]
-        defaults = [
-            key for key in ["average_response_time", "completion_rate_pct", "throughput"]
-            if key in available
-        ]
-        objectives = st.multiselect(
-            "Objectives",
-            available,
-            default=defaults,
-            format_func=METRICS.get
-        )
-
-        if not objectives:
-            st.info("Select at least one objective.")
-        else:
-            pareto = pareto_analysis(data, objectives)
-
-            if not pareto.empty:
-                st.metric(
-                    "Non-dominated algorithms",
-                    int((pareto["pareto_status"] == "Non-dominated").sum())
-                )
-                st.dataframe(
-                    pareto[["algorithm"] + objectives + ["pareto_status"]],
-                    width="stretch",
-                    hide_index=True
-                )
-
-            if not pareto.empty and len(objectives) >= 2:
-                x_metric, y_metric = objectives[:2]
-                figure = go.Figure()
-
-                for status, color in [("Non-dominated", DQN_COLOR), ("Dominated", "#64748B")]:
-                    subset = pareto[pareto["pareto_status"] == status]
-                    figure.add_trace(go.Scatter(
-                        x=subset[x_metric],
-                        y=subset[y_metric],
-                        mode="markers+text",
-                        text=subset["algorithm"],
-                        textposition="top center",
-                        name=status,
-                        marker=dict(size=12, color=color, line=dict(width=1, color="#F4F7FC"))
-                    ))
-
-                show_chart(
-                    figure,
-                    "Pareto objective space",
-                    x_title=METRICS[x_metric],
-                    y_title=METRICS[y_metric],
-                    legend=True
-                )
-
-    with raw_tab:
-        st.json({
-            key: experiment[key]
-            for key in [
-                "scenario", "duration", "seed", "algorithms",
-                "scaling_enabled", "total_requests"
-            ]
+    rows = []
+    for name in sorted(fixed_by_name, key=lambda n: -fixed_by_name[n]["completion"]):
+        change = growing_by_name[name]["completion"] - fixed_by_name[name]["completion"]
+        rows.append({
+            "cells": [
+                name,
+                f"{fixed_by_name[name]['completion']:.2f}",
+                f"{growing_by_name[name]['completion']:.2f}",
+                f"{change:+.2f}",
+            ],
+            "css": "ours" if name == runs.LEARNED else "",
+            "best_col": None,
         })
 
+    ui.table(
+        ["Router", "Fixed pool", "Forecast-scaled", "Change"],
+        rows,
+        caption=(
+            "Requests finished, per cent, over the same requests in both columns. "
+            "Fixed: twenty machines, none switched on or off. Forecast-scaled: "
+            "three standby machines that the pool manager switches on when the "
+            "forecast predicts pressure and off when it falls. The right-hand "
+            "column is not a routing result on its own; from the first scale-out "
+            "the pool is a different pool."
+        ),
+    )
 
-# ---------------------------------------------------------
-# EXPERIMENT BUILDER
-# ---------------------------------------------------------
+    ui.section(
+        "What the run finished, "
+        + ("with the forecast-scaled pool" if scaled else "with the pool fixed")
+    )
 
-def algorithm_card(slot, name, status, detail="", color="#93A4C3"):
-    slot.markdown(
-        f'<div class="algorithm-card"><div class="algorithm-name">{name}</div>'
-        f'<div class="algorithm-status" style="color:{color}">{status}</div>'
-        f'<div class="algorithm-status">{detail}</div></div>',
-        unsafe_allow_html=True
+    rows = []
+    for router in sorted(summary["routers"], key=lambda r: -r["completion"]):
+        rows.append({
+            "cells": [
+                router["name"],
+                f"{router['completion']:.2f}%",
+                f"{router['served']:,}",
+                f"{router['unserved']:,}",
+                f"{router['response']:.1f} s",
+                f"{router['p95']:.1f} s",
+                f"+{router['scale_out']} / -{router['scale_in']}",
+            ],
+            "css": "ours" if router["name"] == runs.LEARNED else "",
+            "best_col": 1 if router["name"] == best["name"] else None,
+        })
+
+    ui.table(
+        ["Algorithm", "Finished", "Served", "Not served", "Mean response", "P95",
+         "Machines switched on / off"],
+        rows,
+        caption=(
+            f"One run per algorithm, "
+            f"{summary['duration'] // 60} minutes of simulated time, "
+            + ("forecast-scaled pool" if scaled else "fixed pool")
+            + ". Response times cover finished requests only, so they are read "
+            "beside the completion column."
+        ),
+    )
+
+    ahead_of = [
+        r for r in summary["routers"]
+        if r["name"] != runs.LEARNED
+        and learned["completion"] - r["completion"] > TIE
+    ]
+    level_with = [
+        r for r in summary["routers"]
+        if r["name"] != runs.LEARNED
+        and abs(learned["completion"] - r["completion"]) <= TIE
+    ]
+    behind = [
+        r for r in summary["routers"]
+        if r["name"] != runs.LEARNED
+        and r["completion"] - learned["completion"] > TIE
+    ]
+
+    if behind:
+        gap = best["completion"] - learned["completion"]
+        ui.claim(
+            f"{best['name']} finishes the most work at "
+            f"<strong>{best['completion']:.2f}%</strong>. The learned router "
+            f"finishes <strong>{learned['completion']:.2f}%</strong>, {gap:.2f} "
+            f"points behind it, ahead of {len(ahead_of)} of the other ten"
+            + (
+                f" and level with {len(level_with)}."
+                if level_with else "."
+            ),
+            warn=True,
+        )
+    else:
+        runner_up = max(ahead_of, key=lambda r: r["completion"])
+        ui.claim(
+            f"The learned router finishes the most work at "
+            f"<strong>{learned['completion']:.2f}%</strong>, "
+            f"{learned['completion'] - runner_up['completion']:.2f} points ahead "
+            f"of {runner_up['name']}"
+            + (
+                f", and level with {len(level_with)} others on the same figure."
+                if level_with else "."
+            )
+            + " This is one seed: on the project's other seed it is level with "
+            "the two capacity-aware rules rather than ahead of them."
+        )
+
+    other = fixed if scaled else growing
+    other_learned = router_by_name(other, runs.LEARNED)
+    other_rank = 1 + sum(
+        1 for r in other["routers"]
+        if r["name"] != runs.LEARNED
+        and r["completion"] - other_learned["completion"] > TIE
+    )
+
+    ui.note(
+        f"With the pool "
+        + ("fixed" if scaled else "growing on the forecast")
+        + f", the same router finishes {other_learned['completion']:.2f}% and "
+        f"stands {ordinal(other_rank)} of eleven."
     )
 
 
-def render_experiments():
-    page_header(
-        "Experiment workspace",
-        "Configure a workload, run selected algorithms, and inspect their results."
+# ---------------------------------------------------------------------------
+# Page 4: the comparison
+# ---------------------------------------------------------------------------
+
+def page_comparison():
+    st.title("Comparison on the 11 algorithms on all the 4 worklods")
+
+    ui.lede(
+        "Four workloads, eleven algorithms, pool fixed: no machine is switched on or "
+        "off, so the difference between two cells in a row is the routing "
+        "decision and nothing else. The same grid with the forecast-driven pool "
+        "is in the last table, and part of what it shows belongs to the pool "
+        "manager."
     )
 
-    available = algorithm_registry.get_available_algorithms()
-
-    # Outside the form so the spike and burst settings appear immediately.
-    scenario = st.selectbox("Workload pattern", ["steady", "spike", "burst"], format_func=str.title)
-
-    with st.form("experiment_configuration"):
-        st.subheader("Workload")
-        col1, col2, col3 = st.columns(3)
-
-        duration = col1.number_input(
-            "Duration (seconds)", min_value=300, max_value=43200, value=3600, step=300
-        )
-        arrival_rate = col2.number_input(
-            "Normal arrival rate", min_value=0.01, max_value=10.0, value=0.5, step=0.05
-        )
-        seed = col3.number_input(
-            "Random seed", min_value=0, max_value=1000000, value=42,
-            help="The same workload is copied for each algorithm."
-        )
-
-        spike_rate, spike_start, spike_duration = 2.5, 1800, 120
-        burst_rate, burst_start, burst_duration = 2.5, 1200, 600
-
-        if scenario != "steady":
-            label = scenario.title()
-            start_default, length_default = (1800, 120) if scenario == "spike" else (1200, 600)
-
-            st.subheader(f"{label} settings")
-            a, b, c = st.columns(3)
-
-            # Fixed limits: the form does not rerun while duration is edited.
-            rate = a.number_input(f"{label} rate", min_value=0.01, max_value=20.0, value=2.5)
-            start = b.number_input(
-                f"{label} start (seconds)", min_value=0, max_value=43199, value=start_default
-            )
-            length = c.number_input(
-                f"{label} duration (seconds)", min_value=1, max_value=43200, value=length_default
-            )
-
-            if scenario == "spike":
-                spike_rate, spike_start, spike_duration = rate, start, length
-            else:
-                burst_rate, burst_start, burst_duration = rate, start, length
-
-        st.divider()
-        st.subheader("Algorithms")
-        selected = st.multiselect(
-            "Select algorithms",
-            available,
-            default=[n for n in ["Shortest Queue", "DQN", "Round Robin"] if n in available]
-        )
-
-        st.divider()
-        st.subheader("Predictive scaling")
-        scaling_enabled = st.checkbox("Enable GRU-based predictive scaling", value=False)
-
-        a, b, c = st.columns(3)
-        scale_out = a.number_input(
-            "Scale-out threshold (%)", min_value=1.0, max_value=100.0, value=25.0,
-            help="Above this predicted pressure, a standby server is activated."
-        )
-        scale_in = b.number_input(
-            "Scale-in threshold (%)", min_value=0.0, max_value=99.0, value=15.0,
-            help="Below this predicted pressure, an idle standby server can be deactivated."
-        )
-        cooldown = c.number_input(
-            "Cooldown (seconds)", min_value=0, max_value=7200, value=600, step=60,
-            help="Minimum time between successful scaling actions."
-        )
-
-        st.caption(
-            "DQN uses GRU forecasts for its state even if predictive scaling is "
-            "disabled. The scaling checkbox controls the resource manager."
-        )
-
-        submitted = st.form_submit_button("Run experiment", type="primary", width="stretch")
-
-    if submitted:
-        if not selected:
-            st.error("Select at least one algorithm.")
-        elif scaling_enabled and scale_in >= scale_out:
-            st.error("Scale-in threshold must be lower than scale-out.")
-        elif scenario != "steady" and (start >= duration or length > duration):
-            st.error(f"{scenario.title()} start and duration must fit inside the run duration.")
-        else:
-            st.session_state["last_experiment"] = None
-            st.subheader("Execution progress")
-
-            overall_progress = st.progress(0.0)
-            overall_label = st.empty()
-            card_columns = st.columns(min(3, len(selected)))
-            cards = {}
-
-            for index, name in enumerate(selected):
-                with card_columns[index % len(card_columns)]:
-                    cards[name] = st.empty()
-                    algorithm_card(cards[name], name, "Waiting to start")
-
-            completed = set()
-
-            def update_progress(name, status, progress, metrics):
-                if status == "running":
-                    overall = (selected.index(name) + progress) / len(selected)
-                    algorithm_card(cards[name], name, f"Running, {progress * 100:.0f}%")
-                else:
-                    completed.add(name)
-                    overall = len(completed) / len(selected)
-                    detail = ""
-
-                    if metrics:
-                        detail = (
-                            f"Response: {metrics.get('average_response_time', 0):.2f}s<br>"
-                            f"Completion: {metrics.get('completion_rate_pct', 0):.2f}%"
-                        )
-
-                    algorithm_card(cards[name], name, "Completed", detail, "#4ADE9C")
-
-                overall_progress.progress(min(overall, 1.0))
-                overall_label.caption(f"{len(completed)} of {len(selected)} algorithms completed")
-
-            try:
-                experiment = run_experiment(
-                    algorithms=selected,
-                    scenario=scenario,
-                    duration=int(duration),
-                    arrival_rate=float(arrival_rate),
-                    seed=int(seed),
-                    enable_scaling=scaling_enabled,
-                    scale_out_threshold=float(scale_out),
-                    scale_in_threshold=float(scale_in),
-                    scaling_cooldown=int(cooldown),
-                    spike_rate=float(spike_rate),
-                    spike_start=int(spike_start),
-                    spike_duration=int(spike_duration),
-                    burst_rate=float(burst_rate),
-                    burst_start=int(burst_start),
-                    burst_duration=int(burst_duration),
-                    progress_callback=update_progress
-                )
-
-                st.session_state["last_experiment"] = experiment
-                save_experiment(experiment)
-                overall_progress.progress(1.0)
-                overall_label.success("All simulations completed.")
-
-            except Exception as error:
-                st.error(f"Experiment failed: {error}")
-
-    if st.session_state.get("last_experiment") is not None:
-        render_experiment_results(st.session_state["last_experiment"])
-
-
-# ---------------------------------------------------------
-# HISTORICAL RESULTS
-# ---------------------------------------------------------
-
-def render_historical_results():
-    page_header("Historical results", "Browse benchmark CSV files and saved dashboard experiments.")
-
-    data = load_historical_results()
-
-    if data.empty:
-        st.info("No historical results yet. Run an experiment to create one.")
+    try:
+        with st.spinner("Running four workloads through eleven algorithms"):
+            grid = runs.get_grid(scaling=False)
+        with st.spinner("Running the same grid with the forecast-driven pool"):
+            scaled_grid = runs.get_grid(scaling=True)
+    except Exception as error:
+        st.error(f"The comparison could not be completed: {type(error).__name__}: {error}")
+        with st.expander("Details"):
+            st.code(traceback.format_exc())
         return
 
-    col1, col2 = st.columns(2)
+    learned_key = runs.LEARNED
+    names = [r["name"] for r in grid["steady"]["routers"]]
 
-    if "source_file" in data.columns:
-        sources = sorted(data["source_file"].dropna().unique())
-        source = col1.selectbox("Source", ["All sources"] + sources)
+    ahead = {}
+    behind = {}
+    level = {}
+    for name in names:
+        if name == learned_key:
+            continue
+        won = tied = lost = 0
+        worst = 0.0
+        for shape in runs.SHAPE_ORDER:
+            ours = router_by_name(grid[shape], learned_key)["completion"]
+            theirs = router_by_name(grid[shape], name)["completion"]
+            difference = ours - theirs
+            if abs(difference) <= TIE:
+                tied += 1
+            elif difference > 0:
+                won += 1
+            else:
+                lost += 1
+                worst = max(worst, -difference)
+        if won and not lost:
+            ahead[name] = (won, tied)
+        elif lost and not won:
+            behind[name] = (lost, worst)
+        elif tied == len(runs.SHAPE_ORDER):
+            level[name] = tied
 
-        if source != "All sources":
-            data = data[data["source_file"] == source]
+    ui.section("Distance from the best router on each workload", first=True)
 
-    if "scenario" in data.columns:
-        scenarios = sorted(data["scenario"].dropna().unique())
-        scenario = col2.selectbox("Scenario", ["All scenarios"] + scenarios)
-
-        if scenario != "All scenarios":
-            data = data[data["scenario"] == scenario]
-
-    algorithms = sorted(data["algorithm"].dropna().unique())
-    selected = st.multiselect("Algorithms", algorithms, default=algorithms)
-    data = data[data["algorithm"].isin(selected)]
-
-    st.metric("Displayed records", len(data))
-    st.dataframe(data, width="stretch", hide_index=True)
-    st.download_button(
-        "Export filtered results",
-        data=data.to_csv(index=False).encode("utf-8"),
-        file_name="historical_results.csv",
-        mime="text/csv",
-        width="stretch"
+    charts.show(charts.gap_chart(grid), key="gap")
+    ui.note(
+        "Completion points behind whichever router won that workload, averaged "
+        "over the four, with the pool fixed. Zero means it was the best on every "
+        "one."
     )
 
-    st.divider()
-    st.subheader("Historical metric comparison")
+    ui.section("Finished requests, workload by workload, pool fixed")
 
-    keys = [key for key in METRICS if key in data.columns]
+    rows = []
+    for shape in runs.SHAPE_ORDER:
+        summary = grid[shape]
+        best = best_router(summary)
+        cells = [runs.SHAPES[shape]["label"]]
+        for name in names:
+            router = router_by_name(summary, name)
+            cells.append(f"{router['completion']:.2f}")
+        rows.append({
+            "cells": cells,
+            "css": "",
+            "best_col": 1 + names.index(best["name"]),
+        })
 
-    if keys:
-        metric = st.selectbox("Metric", keys, format_func=METRICS.get, key="historical_metric")
-        comparison_chart(data, metric, METRICS[metric], scenario="All scenarios")
+    totals = ["Mean"]
+    for name in names:
+        mean = sum(
+            router_by_name(grid[s], name)["completion"] for s in runs.SHAPE_ORDER
+        ) / len(runs.SHAPE_ORDER)
+        totals.append(f"{mean:.2f}")
+    rows.append({"cells": totals, "css": "total", "best_col": None})
+
+    ui.table(
+        ["Workload"] + names,
+        rows,
+        caption=(
+            f"Requests finished, per cent. One simulation per cell, seed "
+            f"{grid['steady']['duration'] // 60} minutes each, identical requests "
+            "within a row, pool fixed. The best algorithm on each workload is marked."
+        ),
+    )
+
+    ui.section("The verdict these rows support")
+
+    if ahead:
+        ahead_text = ", ".join(
+            f"<strong>{name}</strong> ({count} of 4)"
+            + (f", level on {tied}" if tied else "")
+            for name, (count, tied) in ahead.items()
+        )
+        st.markdown(
+            f'<div class="claim">Never behind, ahead on at least one: {ahead_text}.</div>',
+            unsafe_allow_html=True,
+        )
+
+    if level:
+        st.markdown(
+            '<div class="claim">Level on all four workloads: '
+            + ", ".join(f"<strong>{name}</strong>" for name in level)
+            + ".</div>",
+            unsafe_allow_html=True,
+        )
+
+    if behind:
+        behind_text = ", ".join(
+            f"<strong>{name}</strong> (all 4, by up to {worst:.2f} points)"
+            for name, (count, worst) in behind.items()
+        )
+        st.markdown(
+            f'<div class="claim warn">Behind on every workload: {behind_text}.</div>',
+            unsafe_allow_html=True,
+        )
+
+    mixed = [
+        name for name in names
+        if name != learned_key
+        and name not in ahead
+        and name not in behind
+        and name not in level
+    ]
+    if mixed:
+        ui.note("Split across the four workloads: " + ", ".join(mixed) + ".")
+
+    ui.section("The same grid with the forecast-driven pool")
+
+    scaled_rows = []
+    for shape in runs.SHAPE_ORDER:
+        summary = scaled_grid[shape]
+        best = best_router(summary)
+        cells = [runs.SHAPES[shape]["label"]]
+        for name in names:
+            cells.append(f"{router_by_name(summary, name)['completion']:.2f}")
+        scaled_rows.append({
+            "cells": cells,
+            "css": "",
+            "best_col": 1 + names.index(best["name"]),
+        })
+
+    scaled_totals = ["Mean"]
+    for name in names:
+        mean = sum(
+            router_by_name(scaled_grid[s], name)["completion"]
+            for s in runs.SHAPE_ORDER
+        ) / len(runs.SHAPE_ORDER)
+        scaled_totals.append(f"{mean:.2f}")
+    scaled_rows.append({"cells": scaled_totals, "css": "total", "best_col": None})
+
+    ui.table(
+        ["Workload"] + names,
+        scaled_rows,
+        caption=(
+            "Requests finished, same requests and same algorithms as the "
+            "table above, with three standby machines switched on when the "
+            "forecast predicts pressure. The forecast drives the pool as well as "
+            "the router, so a lead in this table is the router and the pool "
+            "manager together, not the router alone."
+        ),
+    )
+
+    ui.section("The limits")
+
+    learned = router_by_name(grid["steady"], learned_key)
+
+    means = {}
+    for name in names:
+        means[name] = sum(
+            router_by_name(grid[s], name)["completion"] for s in runs.SHAPE_ORDER
+        ) / len(runs.SHAPE_ORDER)
+
+    order = sorted(names, key=lambda name: -means[name])
+    above = [
+        name for name in order
+        if name != learned_key and means[name] - means[learned_key] > TIE
+    ]
+    below = [
+        name for name in order
+        if name != learned_key and means[learned_key] - means[name] > TIE
+    ]
+    rank = 1 + len(above)
+
+    responses = {}
+    for name in names:
+        responses[name] = sum(
+            router_by_name(grid[s], name)["response"] for s in runs.SHAPE_ORDER
+        ) / len(runs.SHAPE_ORDER)
+
+    latency_order = sorted(names, key=lambda name: responses[name])
+    latency_rank = 1 + sum(
+        1 for name in latency_order
+        if name != learned_key
+        and responses[name] - responses[learned_key] < -TIE
+    )
+    fastest = latency_order[0]
+
+    bullets = []
+
+    if rank == 1:
+        placement = (
+            f"<b>First of eleven on completion, pool fixed.</b> It averages "
+            f"{means[learned_key]:.2f}% over the four workloads, "
+            f"{means[learned_key] - means[order[1]]:.2f} points ahead of "
+            f"{order[1]}. That is one seed. On the project's second seed the "
+            "learned model is level with the two capacity-aware rules and clear "
+            "of Shortest Queue, so the result is a draw with the best of them, "
+            "not a win over them."
+        )
+    else:
+        placement = (
+            f"<b>{ordinal(rank)} of eleven on completion, pool fixed.</b> It "
+            f"averages {means[learned_key]:.2f}% over the four workloads"
+        )
+    if rank > 1:
+        if above:
+            leader = max(above, key=lambda name: means[name])
+            placement += f", behind {leader} at {means[leader]:.2f}%"
+            if len(above) > 1:
+                placement += (
+                    f" and {len(above) - 1} other"
+                    + ("s" if len(above) > 2 else "")
+                )
+    if rank > 1 and below:
+        placement += f", ahead of {below[0]} ({means[below[0]]:.2f}%) and the rest"
+    if rank > 1:
+        placement += (
+            ". The routers above it are rules that rank machines by current load; "
+            "none of them reads the forecast."
+            if above else
+            "."
+        )
+    bullets.append(placement)
+
+    bullets.append(
+        f"<b>{ordinal(latency_rank)} of eleven on mean response time, pool "
+        f"fixed.</b> Its finished requests average {responses[learned_key]:.1f} s "
+        f"against {responses[fastest]:.1f} s for {fastest}. Response times cover "
+        "finished requests only, so a router that leaves work unfinished is not "
+        "charged for it here."
+    )
+
+    scaled_means = {}
+    for name in names:
+        scaled_means[name] = sum(
+            router_by_name(scaled_grid[s], name)["completion"]
+            for s in runs.SHAPE_ORDER
+        ) / len(runs.SHAPE_ORDER)
+
+    scaled_order = sorted(names, key=lambda name: -scaled_means[name])
+    scaled_rank = scaled_order.index(learned_key) + 1
+
+    if scaled_rank == 1:
+        scaling_line = (
+            f"<b>With the forecast-driven pool it is first, at "
+            f"{scaled_means[learned_key]:.2f}%</b>, "
+            f"{scaled_means[learned_key] - scaled_means[scaled_order[1]]:.2f} "
+            f"points ahead of {scaled_order[1]}."
+        )
+    else:
+        scaling_line = (
+            f"<b>With the forecast-driven pool it is {ordinal(scaled_rank)}, at "
+            f"{scaled_means[learned_key]:.2f}%</b>, against "
+            f"{scaled_means[scaled_order[0]]:.2f}% for {scaled_order[0]}."
+        )
+    bullets.append(
+        scaling_line
+        + " The same forecast decides when machines are switched on, so part of "
+        "that result belongs to the pool manager. The two configurations answer "
+        "different questions and neither replaces the other."
+    )
+
+    trace = runs.forecast_trace()
+
+    if trace is not None:
+        if trace["mae"] < trace["naive_mae"]:
+            forecast_line = (
+                f"{trace['naive_mae'] - trace['mae']:.1f} points closer than "
+                "assuming the value does not change."
+            )
+        else:
+            forecast_line = (
+                f"assuming the value does not change gives "
+                f"{trace['naive_mae']:.1f}, so the model is "
+                f"{trace['mae'] - trace['naive_mae']:.1f} points worse on this "
+                "window."
+            )
+        bullets.append(
+            f"<b>The forecaster does not beat persistence on CPU.</b> Over the "
+            f"last {trace['span_hours']:.0f} hours on one machine its "
+            f"fifteen-minute CPU forecast has a mean error of "
+            f"{trace['mae']:.1f} points; {forecast_line}"
+        )
+
+    unserved = learned["unserved"]
+    steadiest = best_router(grid["steady"])
+    bullets.append(
+        f"<b>The comparison covers routing only.</b> With the pool fixed the "
+        f"forecast has no job in the baselines, so prediction is not tested in "
+        f"the first table. On the steady workload the learned router leaves "
+        f"{unserved:,} requests unfinished against {steadiest['unserved']:,} for "
+        f"{steadiest['name']}."
+    )
+
+    choice = grid["steady"].get("choice")
+
+    if choice:
+        random_mean = (choice["candidates"] + 1) / 2.0
+        random_best = 100.0 / choice["candidates"]
+        bullets.append(
+            f"<b>Where the learned router's pick lands.</b> Ranked against the "
+            f"analytic rule's own score at each of {choice['n']:,} decisions, its "
+            f"pick averages rank {choice['mean']:.2f} of {choice['candidates']} "
+            f"and is the best machine {choice['best_share']:.1f}% of the time. A "
+            f"uniform random pick averages {random_mean:.1f} and finds the best "
+            f"{random_best:.1f}% of the time."
+        )
+
+    st.markdown(
+        '<ul class="plain">' + "".join(f"<li>{b}</li>" for b in bullets) + "</ul>",
+        unsafe_allow_html=True,
+    )
 
 
-# ---------------------------------------------------------
-# PAGE ROUTER
-# ---------------------------------------------------------
-
-if page == "Overview":
-    render_overview()
-elif page == "Experiments":
-    render_experiments()
-elif page == "Historical Results":
-    render_historical_results()
+if page == "Project":
+    page_project()
+elif page == "System":
+    page_system()
+elif page == "Demo":
+    page_demo()
+else:
+    page_comparison()

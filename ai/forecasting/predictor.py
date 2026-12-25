@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import torch
 
+from ai.forecasting.features import FEATURE_NAMES, build_feature_frame
 from ai.forecasting.gru_model import GRUForecaster
 
 
@@ -13,11 +14,16 @@ class GRUPredictor:
         self,
         data_path="Data/historical_server_resources.csv",
         model_path="models/gru_forecaster.pth",
-        sequence_length=12
+        sequence_length=12,
+        cache_seconds=60,
+        horizon_steps=3,
+        step_seconds=300
     ):
         self.data_path = Path(data_path)
         self.model_path = Path(model_path)
         self.sequence_length = sequence_length
+        self.horizon_steps = int(horizon_steps)
+        self.step_seconds = int(step_seconds)
 
         self.device = torch.device(
             "cuda" if torch.cuda.is_available() else "cpu"
@@ -41,6 +47,13 @@ class GRUPredictor:
         self.model.eval()
 
         self.data = None
+        self.feature_frames = None
+
+        # The forecast changes on a 300 s grid, so it is cached per minute.
+        self.cache_seconds = cache_seconds
+        self.feature_names = list(FEATURE_NAMES)
+        self._cache = {}
+        self._window_cache = None
 
     def load_data(self):
         if not self.data_path.exists():
@@ -82,16 +95,34 @@ class GRUPredictor:
             ["VM_ID", "timestamp_seconds"]
         )
 
+        self.feature_frames = build_feature_frame(self.data)
+
     def predict(self, timestamp):
         if self.data is None:
             self.load_data()
 
+        bucket = int(timestamp // self.cache_seconds)
+
+        if bucket in self._cache:
+            return self._cache[bucket]
+
+        predictions = self._compute(bucket * self.cache_seconds)
+
+        if len(self._cache) > 512:
+            self._cache.clear()
+
+        self._cache[bucket] = predictions
+
+        return predictions
+
+    def _compute(self, timestamp):
         predictions = {}
 
         for vm_id in sorted(self.data["VM_ID"].unique()):
-            vm_data = self.data[
-                (self.data["VM_ID"] == vm_id)
-                & (self.data["timestamp_seconds"] <= timestamp)
+            vm_frame = self.feature_frames[int(vm_id)]
+
+            vm_data = vm_frame[
+                vm_frame.index <= timestamp
             ].tail(self.sequence_length)
 
             if len(vm_data) != self.sequence_length:
@@ -101,7 +132,7 @@ class GRUPredictor:
                 continue
 
             features = vm_data[
-                ["cpu_usage_pct", "memory_usage_pct"]
+                self.feature_names
             ].to_numpy(dtype=np.float32)
 
             if not np.isfinite(features).all():
@@ -127,7 +158,9 @@ class GRUPredictor:
                     np.clip(predicted_values[1], 0.0, 100.0)
                 ),
                 "prediction_timestamp": timestamp,
-                "forecast_timestamp": timestamp + 300
+                "forecast_timestamp": (
+                    timestamp + self.horizon_steps * self.step_seconds
+                )
             }
 
         return predictions

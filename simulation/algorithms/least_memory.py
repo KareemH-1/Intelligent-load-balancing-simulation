@@ -1,5 +1,5 @@
 
-from simulation.algorithms.base_algorithms import BaseAlgorithm
+from simulation.algorithms.base_algorithms import BaseAlgorithm, break_ties
 
 
 class LeastMemory(BaseAlgorithm):
@@ -9,9 +9,9 @@ class LeastMemory(BaseAlgorithm):
         if not servers:
             return None
 
-        return min(
+        return break_ties(
             servers,
-            key=lambda server: (
+            lambda server: (
                 server.get_effective_memory_usage_pct()
                 if server.get_effective_memory_usage_pct() is not None
                 else float("inf")

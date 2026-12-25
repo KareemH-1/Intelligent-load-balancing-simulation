@@ -7,7 +7,10 @@ class RuntimeServer:
         standby=False,
         cpu_cores=None,
         cpu_capacity_mhz=None,
-        memory_capacity_kb=None
+        memory_capacity_kb=None,
+        cold_start_seconds=0.0,
+        cold_start_fraction=1.0,
+        capacity_multiplier=1.0
     ):
         if not standby and historical_state is None:
             raise ValueError(
@@ -50,6 +53,30 @@ class RuntimeServer:
 
         self.is_available = not standby
 
+        # Live load ledger used for routing decisions.
+        self.assigned_requests = 0
+        self.recent_load = 0.0
+        self.last_load_update = None
+
+        self.activated_at = None
+        self.active_seconds = 0.0
+        self.clock = 0.0
+
+        # A machine that has just been switched on cannot serve at full rate.
+        self.cold_start_seconds = float(cold_start_seconds)
+        self.cold_start_fraction = float(cold_start_fraction)
+
+        # Machines differ: a fixed multiplier per machine for the whole run.
+        self.capacity_multiplier = float(capacity_multiplier)
+
+        # Set by the engine when locality is enabled.
+        self.locality = None
+
+        self.apply_capacity_multiplier()
+        self.last_assigned_at = None
+        self.drain_started_at = None
+        self.deactivated_at = None
+
         self.active_requests = []
         self.request_queue = []
 
@@ -59,7 +86,9 @@ class RuntimeServer:
         self.simulated_memory_usage_kb = 0.0
         self.processing_capacity = self.historical_state["cpu_cores"]
 
-    def activate(self):
+    LOAD_HALF_LIFE_SECONDS = 30.0
+
+    def activate(self, timestamp=None):
         if not self.is_standby:
             return False
 
@@ -68,6 +97,17 @@ class RuntimeServer:
 
         self.is_active = True
         self.is_available = True
+
+        self.activated_at = timestamp
+        self.drain_started_at = None
+        self.deactivated_at = None
+
+        # A machine that has just been switched on carries no work. The ledger
+        # starts empty so that the router can see that this capacity is free.
+        self.assigned_requests = 0
+        self.recent_load = 0.0
+        self.last_load_update = timestamp
+        self.last_assigned_at = None
 
         return True
 
@@ -81,7 +121,86 @@ class RuntimeServer:
         self.is_active = False
         self.is_available = False
 
+        self.deactivated_at = self.drain_started_at
+
         return True
+
+    def drain(self, timestamp):
+        """Stop sending new work here, keep serving what is already queued."""
+        if not self.is_active or not self.is_available:
+            return False
+
+        self.is_available = False
+        self.drain_started_at = timestamp
+
+        return True
+
+    def cancel_drain(self):
+        if self.drain_started_at is None or not self.is_active:
+            return False
+
+        self.is_available = True
+        self.drain_started_at = None
+
+        return True
+
+    def is_draining(self):
+        return self.drain_started_at is not None and self.is_active
+
+    def is_idle(self):
+        return not self.active_requests and not self.request_queue
+
+    def note_assignment(self, timestamp):
+        self.decay_recent_load(timestamp)
+
+        self.assigned_requests += 1
+        self.recent_load += 1.0
+        self.last_assigned_at = timestamp
+
+    def decay_recent_load(self, timestamp):
+        if timestamp is None:
+            return
+
+        if self.last_load_update is None:
+            self.last_load_update = timestamp
+            return
+
+        elapsed = timestamp - self.last_load_update
+
+        if elapsed > 0:
+            self.recent_load *= 0.5 ** (
+                elapsed / self.LOAD_HALF_LIFE_SECONDS
+            )
+
+            self.last_load_update = timestamp
+
+    def peek_recent_load(self, timestamp=None):
+        """Recently assigned work, without changing the ledger."""
+        if timestamp is None or self.last_load_update is None:
+            return self.recent_load
+
+        elapsed = timestamp - self.last_load_update
+
+        if elapsed <= 0:
+            return self.recent_load
+
+        return self.recent_load * 0.5 ** (
+            elapsed / self.LOAD_HALF_LIFE_SECONDS
+        )
+
+    def get_load_score(self, timestamp=None):
+        """In-flight plus queued plus recently assigned work.
+
+        Read-only: building a state must not change the thing it reads.
+        """
+        return (
+            len(self.active_requests)
+            + len(self.request_queue)
+            + self.peek_recent_load(timestamp)
+        )
+
+    def get_capacity_weight(self):
+        return self.historical_state["cpu_capacity_mhz"]
 
     def update_historical_state(self, historical_state):
         if self.is_standby:
@@ -92,6 +211,9 @@ class RuntimeServer:
             return
 
         self.historical_state = historical_state.copy()
+
+        self.apply_capacity_multiplier()
+
         self.is_available = True
 
         self.allocate_cpu()
@@ -131,10 +253,43 @@ class RuntimeServer:
             * 100
         )
 
+    def apply_capacity_multiplier(self):
+        if self.capacity_multiplier == 1.0:
+            return
+
+        state = self.historical_state
+
+        state["cpu_capacity_mhz"] = (
+            state["cpu_capacity_mhz"] * self.capacity_multiplier
+        )
+        state["memory_capacity_kb"] = (
+            state["memory_capacity_kb"] * self.capacity_multiplier
+        )
+
+    def get_capacity_factor(self):
+        """Share of its rated capacity this machine can currently deliver."""
+        if (
+            self.activated_at is None
+            or self.cold_start_seconds <= 0
+        ):
+            return 1.0
+
+        elapsed = max(0.0, self.clock - self.activated_at)
+
+        if elapsed >= self.cold_start_seconds:
+            return 1.0
+
+        ramp = self.cold_start_fraction + (
+            1.0 - self.cold_start_fraction
+        ) * (elapsed / self.cold_start_seconds)
+
+        return min(1.0, max(0.0, ramp))
+
     def get_available_cpu_pct(self):
         return max(
             0.0,
-            100.0 - self.get_historical_cpu_usage()
+            (100.0 - self.get_historical_cpu_usage())
+            * self.get_capacity_factor()
         )
 
     def get_available_memory_kb(self):
@@ -145,8 +300,11 @@ class RuntimeServer:
             capacity - self.get_effective_memory_usage_kb()
         )
 
-    def can_accept(self, request):
-        if not self.is_available or not self.is_active:
+    def can_accept(self, request, require_available=True):
+        if require_available and not self.is_available:
+            return False
+
+        if not self.is_active:
             return False
 
         if request.cpu_demand_pct <= 0:
@@ -166,7 +324,11 @@ class RuntimeServer:
             return False
 
         request.assign_server(self.vm_id)
-        request.start_processing(timestamp)
+
+        # The request spends the network delay in flight, so it starts being
+        # served after it arrives at the machine, not when it was dispatched.
+        request.start_processing(timestamp + request.network_delay)
+        request.available_at = timestamp + request.network_delay
 
         self.active_requests.append(request)
 
@@ -200,9 +362,23 @@ class RuntimeServer:
                 request.cpu_demand_pct * allocation_ratio
             )
 
-    def advance_requests(self, elapsed_time):
+    def advance_requests(self, elapsed_time, now=None):
         for request in self.active_requests:
-            request.advance_processing(elapsed_time)
+            if (
+                now is not None
+                and request.available_at is not None
+                and now < request.available_at
+            ):
+                continue
+
+            speed = 1.0
+
+            if self.locality is not None:
+                speed = self.locality.speed(
+                    self.vm_id, request.request_type, now
+                )
+
+            request.advance_processing(elapsed_time * speed)
 
     def get_next_completion_delay(self):
         completion_delays = []
@@ -237,6 +413,11 @@ class RuntimeServer:
                     request.memory_demand_kb
                 )
 
+                if self.locality is not None:
+                    self.locality.on_served(
+                        self.vm_id, request.request_type, timestamp
+                    )
+
                 completed.append(request)
                 self.completed_requests += 1
             else:
@@ -259,7 +440,9 @@ class RuntimeServer:
         while self.request_queue:
             request = self.request_queue[0]
 
-            if not self.can_accept(request):
+            # Requests already queued here are served even while the machine
+            # is draining: draining stops new work, it does not drop old work.
+            if not self.can_accept(request, require_available=False):
                 break
 
             self.request_queue.pop(0)
@@ -287,4 +470,12 @@ class RuntimeServer:
             "observation_age_seconds": self.historical_state[
                 "observation_age_seconds"
             ],
+            "assigned_requests": self.assigned_requests,
+            "recent_load": self.recent_load,
+            "last_assigned_at": self.last_assigned_at,
+            "activated_at": self.activated_at,
+            "capacity_factor": self.get_capacity_factor(),
+            "capacity_multiplier": self.capacity_multiplier,
+            "active_seconds": self.active_seconds,
+            "draining": self.is_draining(),
         }

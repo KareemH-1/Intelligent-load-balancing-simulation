@@ -15,12 +15,13 @@ LEARNING_RATE = 0.001
 PATIENCE = 3
 
 MODEL_PATH = Path("models/gru_forecaster.pth")
+RESULTS_PATH = Path("test_Res/gru_test_results.txt")
 
 device = torch.device(
     "cuda" if torch.cuda.is_available() else "cpu"
 )
 
-print("Training device:", device)
+print("Training device:", device, "| cuda available:", torch.cuda.is_available())
 
 builder = HistoricalSequenceBuilder()
 datasets = builder.build_sequences()
@@ -193,7 +194,7 @@ baseline_squared_errors = []
 
 with torch.no_grad():
     for inputs, targets in test_loader:
-        baseline_predictions = inputs[:, -1, :]
+        baseline_predictions = inputs[:, -1, :2]
 
         errors = (
             baseline_predictions - targets
@@ -216,6 +217,26 @@ print("--------------------")
 print(f"Baseline MAE: {baseline_mae:.3f}%")
 print(f"Baseline RMSE: {baseline_rmse:.3f}%")
 
+RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+with open(RESULTS_PATH, "w") as handle:
+    handle.write("GRU FORECASTER\n")
+    handle.write("=============\n\n")
+    handle.write(f"Device: {device} (cuda available: {torch.cuda.is_available()})\n")
+    handle.write(f"Input features: {builder.features}\n")
+    handle.write(f"Sequence length: {builder.sequence_length}\n")
+    handle.write(f"Horizon (steps ahead): {builder.horizon_steps}\n")
+    handle.write(f"Epochs run: {EPOCHS}\n")
+    handle.write(f"Best validation loss: {best_validation_loss:.6f}\n\n")
+    handle.write("Test split (last 15% of timestamps, same split as before)\n")
+    handle.write(f"GRU MAE: {test_mae:.3f}%\n")
+    handle.write(f"Persistence MAE: {baseline_mae:.3f}%\n")
+    handle.write(f"GRU RMSE: {test_rmse:.3f}%\n")
+    handle.write(f"Persistence RMSE: {baseline_rmse:.3f}%\n")
+    handle.write(
+        f"MAE improvement: {(baseline_mae - test_mae) / baseline_mae * 100:.2f}%\n"
+    )
+
 print()
 print("MODEL COMPARISON")
 print("----------------")
@@ -223,3 +244,23 @@ print(f"GRU MAE: {test_mae:.3f}%")
 print(f"Baseline MAE: {baseline_mae:.3f}%")
 print(f"GRU RMSE: {test_rmse:.3f}%")
 print(f"Baseline RMSE: {baseline_rmse:.3f}%")
+
+RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+with open(RESULTS_PATH, "w") as handle:
+    handle.write("GRU FORECASTER\n")
+    handle.write("=============\n\n")
+    handle.write(f"Device: {device} (cuda available: {torch.cuda.is_available()})\n")
+    handle.write(f"Input features: {builder.features}\n")
+    handle.write(f"Sequence length: {builder.sequence_length}\n")
+    handle.write(f"Horizon (steps ahead): {builder.horizon_steps}\n")
+    handle.write(f"Epochs run: {EPOCHS}\n")
+    handle.write(f"Best validation loss: {best_validation_loss:.6f}\n\n")
+    handle.write("Test split (last 15% of timestamps, same split as before)\n")
+    handle.write(f"GRU MAE: {test_mae:.3f}%\n")
+    handle.write(f"Persistence MAE: {baseline_mae:.3f}%\n")
+    handle.write(f"GRU RMSE: {test_rmse:.3f}%\n")
+    handle.write(f"Persistence RMSE: {baseline_rmse:.3f}%\n")
+    handle.write(
+        f"MAE improvement: {(baseline_mae - test_mae) / baseline_mae * 100:.2f}%\n"
+    )

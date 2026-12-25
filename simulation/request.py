@@ -20,6 +20,10 @@ class Request:
     remaining_work: float = None
     allocated_cpu_pct: float = 0.0
 
+    # Time for the request to reach the server it was routed to.
+    network_delay: float = 0.0
+    available_at: float = None
+
     @property
     def is_completed(self):
         return self.completion_time is not None

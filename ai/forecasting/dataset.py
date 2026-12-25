@@ -6,6 +6,8 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset
 
+from ai.forecasting.features import FEATURE_NAMES, build_feature_frame
+
 
 class GRUForecastDataset(Dataset):
     def __init__(self, inputs, targets):
@@ -23,15 +25,14 @@ class HistoricalSequenceBuilder:
     def __init__(
         self,
         data_path="Data/historical_server_resources.csv",
-        sequence_length=12
+        sequence_length=12,
+        horizon_steps=3
     ):
         self.data_path = Path(data_path)
         self.sequence_length = sequence_length
+        self.horizon_steps = int(horizon_steps)
 
-        self.features = [
-            "cpu_usage_pct",
-            "memory_usage_pct"
-        ]
+        self.features = list(FEATURE_NAMES)
 
         self.data = None
         self.timestamps = None
@@ -74,7 +75,7 @@ class HistoricalSequenceBuilder:
             .isin(["true", "1"])
         )
 
-        for feature in self.features:
+        for feature in ["cpu_usage_pct", "memory_usage_pct"]:
             self.data[feature] = pd.to_numeric(
                 self.data[feature],
                 errors="coerce"
@@ -124,12 +125,10 @@ class HistoricalSequenceBuilder:
             "test": []
         }
 
-        for vm_id in self.vm_ids:
-            vm_data = self.data[
-                self.data["VM_ID"] == vm_id
-            ].set_index("timestamp_seconds")
+        feature_frames = build_feature_frame(self.data)
 
-            vm_data = vm_data.reindex(self.timestamps)
+        for vm_id in self.vm_ids:
+            vm_data = feature_frames[vm_id].reindex(self.timestamps)
 
             feature_values = vm_data[
                 self.features
@@ -145,23 +144,29 @@ class HistoricalSequenceBuilder:
                 split_start, split_end = boundaries
 
                 for target_index in range(
-                    max(self.sequence_length, split_start),
+                    max(
+                        self.sequence_length + self.horizon_steps,
+                        split_start
+                    ),
                     split_end
                 ):
-                    input_start = (
-                        target_index - self.sequence_length
-                    )
+                    # The target is horizon_steps ahead of the last input.
+                    input_end = target_index - self.horizon_steps
+
+                    input_start = input_end - self.sequence_length
 
                     input_values = feature_values[
-                        input_start:target_index
+                        input_start:input_end
                     ]
 
+                    # Targets stay CPU and memory only: the other features
+                    # describe the window, they are not forecast.
                     target_values = feature_values[
                         target_index
-                    ]
+                    ][:2]
 
                     input_available = available[
-                        input_start:target_index
+                        input_start:input_end
                     ]
 
                     target_available = available[

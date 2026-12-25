@@ -13,6 +13,9 @@ class DQNTransitionManager:
         self.stored_transitions = 0
         self.discarded_transitions = 0
 
+        # Episode return, so a training curve can be reported per episode.
+        self.episode_return = 0.0
+
     def observe_decision_state(self, state, action_mask):
         previous_id = self.last_decision_request_id
 
@@ -100,6 +103,8 @@ class DQNTransitionManager:
         if transition["next_action_mask"] is None:
             return False
 
+        self.episode_return += float(transition["reward"])
+
         self.agent.remember(
             state=transition["state"],
             action=transition["action"],
@@ -142,6 +147,8 @@ class DQNTransitionManager:
                     self.agent.action_size,
                     dtype=np.bool_
                 )
+
+            self.episode_return += float(transition["reward"])
 
             self.agent.remember(
                 state=transition["state"],
