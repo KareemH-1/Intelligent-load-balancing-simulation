@@ -74,7 +74,9 @@ Four pages: **Project** (the data, the machines, the workloads, the routers),
 **System** (how a request moves through the router, the forecaster and the pool
 manager), **Demo** (one workload through all eleven routers, with the pool fixed
 and with it forecast-scaled), **Comparison** (four workloads by eleven routers,
-then the same grid with the forecast-driven pool, then the limits).
+then the same grid with the forecast-driven pool, then the limits), **Fleet**
+(send a request through the chosen router and watch it land on a machine, with
+that machine's live utilisation and queue underneath).
 
 Every figure on every page is produced by a simulation the app runs on the spot
 or reads back from a cache in `results/presentation_cache/`. The cache key
@@ -188,7 +190,7 @@ them on both seeds, and the pages say so.
 | `Data/` | the telemetry the simulator replays, and the machine selection |
 | `models/` | the shipped policy checkpoint and the forecaster |
 | `scripts/` | training and evaluation entry points |
-| `docs/screenshots/` | the four dashboard pages |
+| `docs/screenshots/` | the dashboard pages |
 | `tests/` | the test suite |
 
 ## Tests

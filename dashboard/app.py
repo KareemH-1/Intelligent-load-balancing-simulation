@@ -9,7 +9,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from dashboard import charts, runs, ui
+from dashboard import charts, fleet, runs, ui
 
 st.set_page_config(
     page_title="Adaptive load balancing",
@@ -25,7 +25,7 @@ ui.install()
 # Navigation
 # ---------------------------------------------------------------------------
 
-PAGES = ["Project", "System", "Demo", "Comparison"]
+PAGES = ["Project", "System", "Demo", "Comparison", "Live Request"]
 
 if "page" not in st.session_state:
     st.session_state["page"] = "Project"
@@ -920,5 +920,7 @@ elif page == "System":
     page_system()
 elif page == "Demo":
     page_demo()
-else:
+elif page == "Comparison":
     page_comparison()
+else:
+    fleet.page_fleet()
