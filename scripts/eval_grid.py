@@ -186,13 +186,13 @@ def main():
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--shapes", default="saturation")
     parser.add_argument("--algorithms", default=(
-        "DQN,Shortest Queue,Locality Greedy,Round Robin,"
+        "DQN,Shortest Queue,Round Robin,"
         "Power of Two Choices,Least Connections"
     ))
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--start", type=int, default=1376318400)
     parser.add_argument("--duration", type=int, default=900)
-    parser.add_argument("--checkpoint", default="models/router_locality.pth")
+    parser.add_argument("--checkpoint", default="models/router_lat.pth")
     args = parser.parse_args()
 
     algorithms = [name.strip() for name in args.algorithms.split(",") if name.strip()]
